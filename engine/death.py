@@ -24,6 +24,10 @@ import re
 from copy import deepcopy
 
 from engine.story_mode import is_free
+from engine.core import (ENTITY_DEAD_TEXT as ENTITY_DEAD_TEXT, ENTITY_DOWN_TEXT as ENTITY_DOWN_TEXT,
+                         TERMINAL_LIFE as TERMINAL_LIFE, entity_terminal as entity_terminal,
+                         entity_zero_text as entity_zero_text, key, life_state, records,
+                         write_zero_state as write_zero_state)
 
 SOFT = "soft"
 STANDARD = "standard"
@@ -39,54 +43,6 @@ UNCONSCIOUS = "unconscious"
 DYING = "dying"
 STABLE = "stable"
 DEAD = "dead"
-
-# Нулевое состояние есть не только у героя. Существа приходят к нулю хитов по тем же
-# правилам, и переход там так же односторонний. Словарь живёт рядом с правилами героя:
-# иначе карточка спасброска и карточка существа однажды разойдутся в том, что считать
-# смертью, — а расхождение игрок увидит как ожившего покойника.
-TERMINAL_LIFE = ("dead", "destroyed")
-ENTITY_DOWN_TEXT = "побеждён (0 HP)"
-ENTITY_DEAD_TEXT = "погиб"
-
-
-def entity_terminal(entity):
-    """Существо уже мертво. Этот переход не отменяется описанием сцены."""
-    return isinstance(entity, dict) and entity.get("life_state") in TERMINAL_LIFE
-
-
-def entity_zero_text(entity):
-    """Что писать в status, когда хиты существа дошли до нуля."""
-    return ENTITY_DEAD_TEXT if entity_terminal(entity) else ENTITY_DOWN_TEXT
-
-
-def write_zero_state(entity, *, lethal=False, status=None, life=None):
-    """Единственное место, где существо переходит в нулевое состояние хитов.
-
-    Раньше правило было записано в четырёх местах — apply_npc_damage, change_pool,
-    merge_entities и sync_life, — и фаззинг переходов показал, чем это кончается:
-    уничтоженное существо (life_state='destroyed') после следующего удара молча
-    становилось 'dead' — терминальность сохранялась, а её вид терялся. Теперь
-    переход один на всех, и терминальное состояние не понижается.
-
-      lethal=True            — смерть по правилам: dead (или уже записанное
-                               destroyed) и «погиб»;
-      иначе                  — defeated + «побеждён (0 HP)», кроме life=unconscious;
-      status='...'           — сохранить формулировку мастера вместо текста по умолчанию;
-      life='unconscious'     — существо без сознания, а не побеждено.
-
-    Возвращает тот же объект.
-    """
-    if type(entity.get("hp")) is int:
-        entity["hp"] = 0
-    terminal = entity_terminal(entity) or lethal or life in TERMINAL_LIFE
-    if terminal:
-        saved = entity.get("life_state") if entity.get("life_state") in TERMINAL_LIFE else life
-        entity["life_state"] = saved if saved in TERMINAL_LIFE else "dead"
-        entity["status"] = status or ENTITY_DEAD_TEXT
-    else:
-        entity["life_state"] = life if life in ("defeated", "unconscious") else "defeated"
-        entity["status"] = status or ENTITY_DOWN_TEXT
-    return entity
 
 DEATH_MODES = {
     SOFT: {
@@ -523,7 +479,6 @@ def status_line(state):
 
 def allies_present(state):
     """Союзники рядом: живые NPC в той же локации, кроме самого героя."""
-    from engine.world import key, life_state, records
     scene = state.get("scene") if isinstance(state.get("scene"), dict) else {}
     location = key(scene.get("location") or state.get("position") or "")
     hero = key(state.get("name") or "")
@@ -828,8 +783,8 @@ def new_life(state):
     state["fallen"] = fallen[-15:]
     state["deaths"] = int(state.get("deaths", 0) or 0)
     state.update(deepcopy(HERO_RESET))
-    for key in HERO_SCRUB:
-        state.pop(key, None)
+    for field in HERO_SCRUB:
+        state.pop(field, None)
     # Мастер должен провести создание нового героя, а не продолжать от лица старого.
     state["character_setup_pending"] = True
     return state

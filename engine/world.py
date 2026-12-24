@@ -4,212 +4,24 @@ import json
 from copy import deepcopy
 from uuid import uuid4
 
-from engine.morph import word_stem
 from engine.turn_protocol import evidence_ok
-from engine.death import TERMINAL_LIFE, entity_terminal, write_zero_state
+from engine.core import (
+    CIVILIAN_HP as CIVILIAN_HP, DEAD_STATES, DOWN_STATES, ESCAPED_STATUS, KINDS,
+    LEGACY_NORMAL_HP as LEGACY_NORMAL_HP, MINOR_CREATURE_STEMS as MINOR_CREATURE_STEMS,
+    MINOR_CREATURE_WORDS as MINOR_CREATURE_WORDS, RETURN_TO_SCENE, TERMINAL_LIFE, THREAT_HP,
+    combat_ready, default_threat as default_threat, entity_names, entity_terminal,
+    hostile as hostile, is_present, key, life_state, minor_creature as minor_creature,
+    name_forms, records, sync_life, text, write_zero_state,
+)
+from engine.creature import legacy_peaceful_normal as legacy_peaceful_normal
+from engine.creature import migrate_legacy_peaceful as migrate_legacy_peaceful
+from engine.creature import profile
 
-KINDS = {'npc', 'creature', 'item', 'location', 'faction', 'ability', 'other'}
-# Relative power within the world's fiction, not scaled to the player's level.
-# civilian — мирный житель, не боец: тот, кому мастер не назначил класс угрозы (торговец, кузнец, крестьянин).
-# За победу над ним платится 5 опыта, а не 50, как за бойца класса normal.
-THREAT_HP = {'civilian': (6,10), 'minor': (4,12), 'normal': (13,30), 'dangerous': (31,65), 'elite': (66,130), 'legendary': (131,300)}
-# Мелкие существа без threat — minor (8 HP, Защита 10, 25 опыта), а не normal.
-# До 6.4.3 крыса без threat получала normal: 21 HP против 14 HP героя 1 уровня.
-# Слово сравнивается по основе (engine/morph): «крыса», «крысы», «крысой» — одно и то же.
-MINOR_CREATURE_WORDS = ('крыса', 'крысёнок', 'мышь', 'гоблин', 'паук', 'змея', 'ящерица',
-                        'лягушка', 'жаба', 'скорпион', 'ворона', 'сороконожка', 'червь',
-                        'слизень', 'кролик', 'белка')
-MINOR_CREATURE_STEMS = frozenset(word_stem(word) for word in MINOR_CREATURE_WORDS)
 TEXT_FIELDS = {'description': 600, 'location': 180, 'status': 120, 'traits': 400, 'owner': 120}
 # Владелец (owner) — кому принадлежит NPC, существо или предмет: «хозяин лавки», «служитель храма».
 # Поле текстовое и принимается только с цитатой из подтверждённой реплики, как и остальные TEXT_FIELDS.
 ACCESS_CLOSED = re.compile(r'(?:проход|въезд|вход)\s+закрыт|перекрыт\w*\s+цепью|(?:мост|лавка)\s+закрыт\w*', re.I)
 INTRODUCTION = re.compile(r'(?:—\s*Я\s+|представля(?:ется|ясь)\s*[,:—«„" ]*)([А-ЯЁ][а-яё-]{2,30})(?=[\s.,!?»:—"`]|$)')
-
-
-def text(v, n):
-    return v.strip()[:n] if isinstance(v, str) else ''
-
-
-def key(v):
-    return ' '.join(text(v, 160).casefold().replace('ё','е').split())
-
-
-def records(state):
-    value = state.get('world_entities')
-    return [e for e in value if isinstance(e,dict) and isinstance(e.get('id'),str) and isinstance(e.get('name'),str)] if isinstance(value,list) else []
-
-def entity_names(entity):
-    aliases = entity.get('aliases')
-    return [entity['name'], *(alias for alias in aliases if isinstance(alias, str))] if isinstance(aliases, list) else [entity['name']]
-
-
-def name_forms(name):
-    normalized = key(name)
-    if not normalized or not all(word.isalpha() or '-' in word for word in normalized.split()):
-        return ''
-    forms = []
-    for word in normalized.split():
-        if word.endswith(('а', 'я')):
-            variants = (word, word[:-1] + ('ой' if word.endswith('а') else 'ей'))
-        elif word.endswith(('ь', 'й')):
-            variants = (word, word[:-1] + 'ем')
-        else:
-            variants = (word, word + 'ом', word + 'ем')
-        forms.append('(?:' + '|'.join(map(re.escape, variants)) + ')')
-    return r'\b' + r'\s+'.join(forms) + r'\b'
-
-
-DEAD_STATES = {'dead','destroyed','мертв','мертва','мертвый','мертвая','погиб','погибла','погибший','погибшая','убит','убита','убитый','убитая','уничтожен','уничтожена','уничтоженный'}
-DOWN_STATES = {'defeated','unconscious','побежден','побеждена','без сознания','побежден (0 hp)'}
-
-def life_state(entity):
-    saved=entity.get('life_state')
-    if saved in TERMINAL_LIFE: return saved
-    status=key(entity.get('status'))
-    if status in DEAD_STATES: return 'destroyed' if status.startswith(('уничтож','destroy')) else 'dead'
-    if saved in ('unconscious','defeated'): return saved
-    if status in DOWN_STATES or entity.get('hp')==0: return 'unconscious' if status in ('unconscious','без сознания') else 'defeated'
-    return 'alive'
-
-RETURN_TO_SCENE = re.compile(
-    r'(?<!не )\b(?:возвраща(?:ется|ются)|вернул(?:ся|ась|ись)|вновь появил(?:ся|ась|ись))\b', re.I
-)
-ESCAPED_STATUS = re.compile(
-    r'^(?:(?:fled|сбежал[аи]?|убежал[аи]?)(?:[\s.,:;!?]|$)|'
-    r'(?:скрыл(?:ся|ась|ись)|уш[её]л|ушла)(?:[.,:;!?]|$|\s+'
-    r'(?:в лес(?:у)?|в чащ[уе]|между (?:деревьями|стволами)|среди деревьев|из боя)\b))', re.I
-)
-
-
-def is_present(entity):
-    return life_state(entity) == 'alive' and not ESCAPED_STATUS.search(key(entity.get('status')))
-
-
-def sync_life(entity):
-    """Привести запись к нулевому состоянию через единого писателя."""
-    if entity.get('kind') in ('npc','creature'):
-        state = life_state(entity)
-        if state == 'alive':
-            entity['life_state'] = state
-        else:
-            write_zero_state(entity, lethal=state in TERMINAL_LIFE, life=state,
-                             status=entity.get('status') or None)
-    return entity
-
-def combat_ready(entity, threat):
-    if (entity.get('kind') not in ('npc', 'creature')
-            or not isinstance(threat, str) or threat not in THREAT_HP
-            or life_state(entity) != 'alive'):
-        return
-    if 'hp' in entity or 'max_hp' in entity:
-        # Боец уже есть (HP назначен), а класса нет — записываем класс, не трогая HP.
-        # Иначе мирный NPC с готовым HP убивался бы по цене normal (50 опыта).
-        if not isinstance(entity.get('threat'), str) or entity['threat'] not in THREAT_HP:
-            entity['threat'] = threat
-        return
-    low, high = THREAT_HP[threat]
-    hp = (low + high) // 2
-    entity.update(threat=threat, hp=hp, max_hp=hp)
-
-
-def hostile(entity):
-    return bool(entity.get("encounter_position") or re.match(
-        r"^(?:hostile|враждеб|напада|атакует)", key(entity.get("status"))
-    ))
-
-
-# Старые сохранения (alpha ≤ 6.3.0): мирному NPC движок сам ставил threat normal и
-# числа из строки normal. Записей в сейве две: без профиля и с нетронутым профилем normal.
-LEGACY_NORMAL_HP = sum(THREAT_HP['normal']) // 2        # 21
-CIVILIAN_HP = sum(THREAT_HP['civilian']) // 2           # 8
-
-
-def legacy_peaceful_normal(entity):
-    """Мирный NPC из старого сохранения, которому движок проставил normal (до 6.3.1).
-
-    Признаки: npc, живой и на сцене, threat normal, не враждебен (тот же порог, что у
-    default_threat), есть HP (без HP движок ещё не считал его бойцом), оно не выше HP
-    строки normal по умолчанию (21), и либо профиля нет, либо он — нетронутая строка
-    normal: Защита 12, атака 3, 1d6+1, мана 8, стиль balanced, без сопротивлений и
-    умений. Класс, названный мастером (threat_source: master), и профиль со своим
-    содержимым — решение, а не наследие: не трогаем. Сбежавший — не мирный.
-    """
-    if not isinstance(entity, dict) or entity.get('kind') != 'npc':
-        return False
-    if entity.get('threat') != 'normal' or entity.get('threat_source') == 'master':
-        return False
-    if life_state(entity) != 'alive' or hostile(entity) or not is_present(entity):
-        return False
-    # Без HP движок существо ещё не считал бойцом (alpha 6.3.0): это не наследие.
-    hp, max_hp = entity.get('hp'), entity.get('max_hp')
-    if type(hp) is not int or hp < 0:
-        return False
-    if max_hp is not None and (type(max_hp) is not int or max_hp != LEGACY_NORMAL_HP):
-        return False
-    if hp > LEGACY_NORMAL_HP:
-        return False
-    stored = entity.get('combat_profile')
-    if isinstance(stored, dict):
-        from engine.combat import PROFILES
-        defense, attack, dice, mana = PROFILES['normal']
-        if (stored.get('defense') != defense or stored.get('attack') != attack
-                or stored.get('dice') != dice or stored.get('mana_pool') != mana
-                or stored.get('style', 'balanced') != 'balanced'
-                or stored.get('resistances') or stored.get('abilities')):
-            return False
-    return True
-
-
-def migrate_legacy_peaceful(entities):
-    """Старые сохранения: мирного NPC из класса normal переводит в civilian.
-
-    Меняет запись на месте, возвращает id переведённых. Идемпотентно: threat
-    становится civilian, и повторный вызов уже не находит записи. HP — из строки
-    civilian (8), но не больше, чем было: раненый остаётся раненым. Профиль —
-    строка civilian (Защита 10, атака 1, 1d4, мана 0).
-    """
-    if not isinstance(entities, list):
-        return []
-    from engine.combat import profile
-    changed = []
-    for entity in entities:
-        if not legacy_peaceful_normal(entity):
-            continue
-        hp = entity.get('hp') if type(entity.get('hp')) is int else LEGACY_NORMAL_HP
-        entity['threat'] = 'civilian'
-        entity['max_hp'] = CIVILIAN_HP
-        entity['hp'] = max(0, min(hp, CIVILIAN_HP))
-        if isinstance(entity.get('combat_profile'), dict):
-            entity['combat_profile'] = profile({'threat': 'civilian'})
-        changed.append(entity.get('id'))
-    return changed
-
-
-def minor_creature(entity):
-    """Мелкое существо (крыса, мышь, гоблин...): без threat это minor, а не normal."""
-    if not isinstance(entity, dict) or entity.get("kind") != "creature":
-        return False
-    return any(word_stem(word) in MINOR_CREATURE_STEMS
-               for word in re.findall(r"[а-я]+", key(entity.get("name"))))
-
-
-def default_threat(entity):
-    """Класс угрозы тому, кому мастер его не назначил.
-
-    Мирный NPC (торговец, кузнец, крестьянин) — гражданский: 8 HP, Защита 10, 5 опыта за победу.
-    Мелкое существо (крыса, мышь, гоблин...) — minor: 8 HP, Защита 10, 25 опыта. Иначе существо
-    или тот, кто уже враждебен либо в бою, — normal, как раньше: засада и звери платят по
-    боевой таблице, даже если threat не проставлен. Класс, названный мастером, важнее.
-    """
-    threat = entity.get("threat")
-    if isinstance(threat, str) and threat in THREAT_HP:
-        return threat
-    if entity.get("kind") == "npc" and not hostile(entity):
-        return "civilian"
-    if minor_creature(entity):
-        return "minor"
-    return "normal"
 
 
 def add_known_name(entity, name, entities):
@@ -411,7 +223,6 @@ def merge_entities(state, proposals, reply, *, previous_scene=None, survivor_id=
             entity['threat_source'] = 'master'
         if (isinstance(patch.get('combat_profile'), dict) and type(entity.get('hp')) is int
                 and not isinstance(entity.get('combat_profile'), dict)):
-            from engine.combat import profile
             entity['combat_profile'] = profile(entity, patch['combat_profile'])
         # Death from the rules engine cannot be silently undone by narration.
         for field, limit in TEXT_FIELDS.items():
@@ -1081,18 +892,60 @@ def world_context(state, query, limit=12, *, player_query=None, association_scor
     return selected
 
 
+def named_damage_target(state, check):
+    """Single living creature/NPC with this name in the current scene, or None.
+
+    Журнал 24.12: карточка урона приходила без world_target_id, и урон пропадал молча.
+    Имя цели, если оно однозначно указывает на существо в сцене, — достаточная привязка.
+    """
+    name = key(check.get('target'))
+    if not name:
+        return None
+    scene = state.get('scene') if isinstance(state.get('scene'), dict) else {}
+    location = key(scene.get('location'))
+    matches = [e for e in records(state)
+               if e.get('kind') in {'npc','creature'} and is_present(e)
+               and any(key(alias)==name for alias in entity_names(e))
+               and (not location or key(e.get('location')) in ('', location))]
+    return matches[0] if len(matches)==1 else None
+
+
 def npc_damage(state, result):
-    """Resolve signed damage only against an explicitly bound existing creature/NPC."""
+    """Resolve signed damage only against a bound creature/NPC. Bound by id, or by a unique name in the scene."""
     check = (result or {}).get('check') or {}
     ranged = check.get('kind') == 'attack' and check.get('ammo') and result.get('success') is True
-    if not (ranged or check.get('kind') == 'damage') or check.get('effect') or not check.get('world_target_id'):
+    if not (ranged or check.get('kind') == 'damage') or check.get('effect'):
         return {}
     total = result.get('ranged_damage' if ranged else 'total')
     if type(total) is not int: return {}
-    target = next((e for e in records(state) if e['id']==check['world_target_id']),None)
+    target = next((e for e in records(state) if e['id']==check.get('world_target_id')),None)
+    if target is None and not ranged:
+        target = named_damage_target(state, check)
     if not target or life_state(target)!='alive' or type(target.get('hp')) is not int or type(target.get('max_hp')) is not int: return {}
     return {'id':target['id'],'name':target['name'],'hp_before':target['hp'],
             'hp_after':max(0,target['hp']-max(0,total)),'max_hp':target['max_hp']}
+
+
+def damage_refusal_line(state, check):
+    """Почему signed-урон не применён — строка для effect_log. Пусто, если применять было нечего.
+
+    Молчаливый {} из npc_damage() — это и есть баг 24.12: 8 урона исчезли без следа.
+    Отказ обязан быть виден в effect_log: и игроку в «Подтверждённом результате», и в журнале.
+    """
+    if not isinstance(check, dict) or check.get('kind') != 'damage' or check.get('effect'):
+        return ''
+    entity_id = check.get('world_target_id')
+    if not entity_id:
+        return 'Урон не применён: у карточки урона нет привязанной цели.'
+    target = next((e for e in records(state) if e['id'] == entity_id), None)
+    if target is None:
+        name = text(check.get('target'), 100) or entity_id
+        return f'Урон не применён: цель «{name}» не найдена среди существ.'
+    if life_state(target) != 'alive':
+        return f'Урон не применён: «{target["name"]}» уже не в строю.'
+    if type(target.get('hp')) is not int or type(target.get('max_hp')) is not int:
+        return f'Урон не применён: у существа «{target["name"]}» нет HP.'
+    return ''
 
 
 def bind_damage_target(state, check, proposal):
@@ -1106,6 +959,32 @@ def bind_damage_target(state, check, proposal):
     if (target and target.get('kind') in {'npc','creature'} and type(target.get('hp')) is int
             and key(check.get('target'))==key(target['name'])):
         check['world_target_id']=target['id']
+
+
+def inherit_damage_target(state, check, resolved):
+    """Цель урона, которую модель не повторила, наследуется от разрешённой проверки.
+
+    Журнал 24.12: атака по «Воин-авантюрист» ушла с world_target_id, а следующая
+    карточка урона пришла без него. npc_damage() без id возвращает {} — 8 урона
+    пропали молча. Наследуем id только у damage-карточки без своего id и без
+    effect (effect — это урон герою, а не существу), и только если цель
+    совпадает по имени или не названа вовсе.
+    """
+    if not isinstance(check, dict) or not isinstance(resolved, dict):
+        return
+    if check.get('kind') != 'damage' or check.get('effect') or check.get('world_target_id'):
+        return
+    entity_id = resolved.get('world_target_id')
+    if not isinstance(entity_id, str) or not entity_id:
+        return
+    target = next((e for e in records(state) if e['id'] == entity_id), None)
+    if (not target or target.get('kind') not in {'npc', 'creature'}
+            or type(target.get('hp')) is not int):
+        return
+    wanted = key(check.get('target'))
+    if wanted and not any(key(alias) == wanted for alias in entity_names(target)):
+        return
+    check['world_target_id'] = entity_id
 
 
 def apply_npc_damage(entities, outcome, *, lethal=False):

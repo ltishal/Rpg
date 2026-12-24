@@ -26,7 +26,8 @@ from engine.combat import (
     COMBAT_PROMPT, SHOT_EVENT, announced_advantage, attack_defense, attack_target,
     bind_ranged_weapon, bounded_int,
     combat_context,
-    hero_cover, hero_defense, narrated_attacker, narrated_ranged_check, narrated_weapon, profile,
+    hero_cover, hero_defense, narrated_attacker, narrated_ranged_check, narrated_weapon,
+    narrative_combat, profile,
     safe_ability, situation_modifier,
 )
 from engine.constructor import (
@@ -51,7 +52,8 @@ from engine.turn_protocol import (KNOWN_FIELDS, SERVER_OWNED, evidence_ok,
                                   grounded_event, validate_delta)
 from engine.world import (
     DEAD_STATES, NPC_CONTINUITY_PROMPT, WORLD_PROMPT, apply_npc_damage, bind_damage_target, combat_ready,
-    default_threat, entity_names, entry_roles, is_present, key as world_key, life_state,
+    damage_refusal_line, default_threat, entity_names, entry_roles, inherit_damage_target, is_present,
+    key as world_key, life_state,
     merge_entities, migrate_legacy_peaceful, npc_damage,
     restore_scene_people, sync_life, world_context,
 )
@@ -742,6 +744,10 @@ def _resolve_combat_and_world(current, new_state, campaign_scene, world_patches,
                 defense_dc=attack_defense({**current, "world_entities": entities}, target_entity,
                                           latest, action, ranged=bool(shot_weapon),
                                           advantage=announced_advantage(latest)))
+            if next_check:
+                # Привязка — движковая: модель теряла world_target_id по пути в карточку
+                # (pending_check его не переносит), и урон следующей карточки падал молча.
+                next_check["world_target_id"] = target_entity["id"]
         if shot_weapon and not attacker:
             bind_ranged_weapon(current, next_check, shot_weapon)
     if (resolved_ammo and next_check and next_check.get("kind") == "damage"
@@ -783,6 +789,7 @@ def _resolve_combat_and_world(current, new_state, campaign_scene, world_patches,
     new_state["world_entities"] = apply_npc_damage(entities, npc_outcome, lethal=lethal)
     if next_check and next_check is not previous_check:
         bind_damage_target({"world_entities": entities}, next_check, proposed)
+        inherit_damage_target({"world_entities": entities}, next_check, resolved_check)
         if last_event_id:
             next_check["id"] = last_event_id[:32]
         time_before_check = isinstance(elapsed, dict) and elapsed.get("before_check") is True
@@ -1045,8 +1052,23 @@ def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, p
         for entity in merged.get('world_entities',[]):
             if isinstance(entity,dict): sync_life(entity)
         merged["effect_log"].extend([*ammo_log, *letter_log, *trade_log])
-        merged["combat"] = combat_context(merged)
+        # Молчаливого урона не бывает: если signed-урон разрешился, но не применён — причина в логе.
+        resolved_damage = (result or {}).get("check") if isinstance(result, dict) else None
+        if not npc_outcome and isinstance(resolved_damage, dict) and type(result.get("total")) is int:
+            refusal = damage_refusal_line({"world_entities": merged.get("world_entities")}, resolved_damage)
+            if refusal:
+                merged["effect_log"].append(refusal)
         check = merged.get("pending_check")
+        if (isinstance(check, dict) and check.get("kind") == "attack"
+                and check.get("world_target_id") and not combat_context(merged)):
+            target = next((e for e in (merged.get("world_entities") or [])
+                           if isinstance(e, dict) and e.get("id") == check["world_target_id"]), None)
+            if target is not None:
+                # Напал по рассказу — бой заводит движок, а не только проза мастера.
+                started = narrative_combat(merged, target)
+                if started:
+                    merged["combat"] = started
+        merged["combat"] = combat_context(merged)
         if check and check.get("kind") != "save" and hero_incapacitated(merged):
             merged["pending_check"] = check = None
         if check and not check.get("ammo") and check.get("id") != (previous_check or {}).get("id") and isinstance(proposed, dict):

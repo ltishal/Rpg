@@ -26,7 +26,7 @@ from engine.clock import advance_action
 from engine.combat import (
     COMBAT_PROMPT, advance_combat_round, combat_action_resolved, combat_context,
     combat_hp_header, combat_round_number, combat_status, combat_turn, hero_defense,
-    narrated_weapon,
+    hostiles_in_scene, narrated_weapon, pass_mentioned, scene_threat_line,
 )
 from engine.constructor import (
     CONSTRUCTOR_PROMPT, TYPES, constructor_context, learn_blueprint, recipe_matches, recipes, reconcile_project_claims,
@@ -297,7 +297,11 @@ def _engine_command(state, query, check):
             command = "/sell" if action[1].casefold().startswith("прод") else "/buy"
             argument = action[2]
     if command not in ENGINE_COMMANDS:
-        return None
+        # Пас в бою — это ход врага, а не проза: «жду атаки воина» идёт через /guard.
+        if pass_mentioned(query) and (combat_context(state) or hostiles_in_scene(state)):
+            command = "/guard"
+        else:
+            return None
     if command == "/wallet":
         return {**state, "effect_log": []}, f"Кошелёк: {wallet_text(state)}."
     if command == "/design":
@@ -476,6 +480,11 @@ def prepare_narration(messages, game_state, action, check, result, *,
         state_context["combat"] = {"target_id": battle["target_id"],
                                    "round": combat_round_number(game_state),
                                    "enemies": combat_status(game_state, battle)}
+    if hostiles := hostiles_in_scene(game_state):
+        state_context["hostiles"] = hostiles
+        state_context["hostiles_line"] = scene_threat_line(game_state)
+    if pass_mentioned(query) and combat_context(game_state):
+        state_context["pass_in_combat"] = True
     market = current_offers(game_state)[:8] + current_offers(game_state, direction="sell")[:8]
     if market:
         state_context["shop_offers"] = [{k: offer[k] for k in ("item", "currency", "price", "seller_id", "stock", "offer_id", "direction", "rarity", "enchantment") if k in offer} for offer in market]

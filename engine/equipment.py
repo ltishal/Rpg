@@ -4,7 +4,7 @@ import re
 from campaign import formula_key
 from engine.arsenal import (ARMOR_BASE, ARMOR_DEFENSE_MAX, ELEMENT_LABEL, ENCHANTMENTS, SHIELD_BASE,
                             SHIELD_BONUS_MAX, WEAPON_BASE, dice_with_bonus, parse_variant)
-from engine.world import key, records
+from engine.core import key, records
 
 ELEMENTS = {'physical','fire','cold','lightning','poison','arcane','radiant','shadow'}
 PHYSICAL_DAMAGE = {
