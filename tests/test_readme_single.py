@@ -35,7 +35,7 @@ class ReadmeSingleFile(unittest.TestCase):
         text = README.read_text(encoding="utf-8")
         heads = SECTION.findall(text)
         self.assertGreaterEqual(len(heads), 30)
-        self.assertTrue(heads[0].startswith("Alpha 7.3.0"))
+        self.assertTrue(heads[0].startswith("Alpha 7.4.2"))
         self.assertTrue(heads[-1].startswith("Alpha 5.9.0"))
 
     def test_agent_readme_is_not_a_release_note(self):
