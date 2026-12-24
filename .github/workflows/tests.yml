@@ -1,8 +1,12 @@
 # Все тесты на каждый push и pull_request. Офлайн, без ключей и секретов.
 #
-# Раньше тесты не проверял никто, кроме локального запуска (alpha 6.1.0 обещал
-# tests.yml, но в дереве его не было). Здесь два шага: полный набор тестов и
-# сплошной аудит инвариантов по коду движка.
+# Шаги:
+#   1. зависимости (requirements.txt, pytest, pyyaml, coverage, ruff);
+#   2. тесты под coverage: coverage run -m pytest -q, затем coverage report — порог
+#      fail_under = 80 в .coveragerc, ниже порога сборка падает;
+#   3. линтер: ruff check . (только F и E9, см. ruff.toml);
+#   4. eval — scripted-прогон, сверяется с eval/report-scripted.json;
+#   5. сплошной аудит инвариантов по коду движка.
 
 name: tests
 
@@ -35,23 +39,38 @@ jobs:
       - name: Зависимости
         run: |
           python -m pip install --upgrade pip
-          pip install -q -r requirements.txt pytest pyyaml
+          pip install -q -r requirements.txt pytest pyyaml coverage ruff
 
-      - name: Тесты и покрытие
-        run: |
-          pip install -q coverage
-          python -m coverage run -m pytest -q
-          python -m coverage report
+      - name: Тесты
+        run: coverage run -m pytest -q
 
-      - name: Инварианты — сплошной аудит
-        run: python -m tools.agent.invariants --paths engine app.py campaign.py
+      - name: Покрытие
+        run: coverage report
 
       - name: Линтер
-        run: |
-          pip install -q ruff
-          ruff check .
+        run: ruff check .
 
       - name: Eval — scripted-прогон сверяется с отчётом
         run: |
-          python -m eval.run --provider scripted --out /tmp/eval-scripted >/dev/null
-          python -c "import json; a=json.load(open('/tmp/eval-scripted.json')); b=json.load(open('eval/report-scripted.json')); assert a['summary']==b['summary'] and len(a['rows'])==len(b['rows']), 'отчёт eval устарел'; print('eval: отчёт совпадает')"
+          python -m eval.run --provider scripted --out /tmp/report-scripted > /dev/null
+          python - <<'PY'
+          import json, pathlib, sys
+
+          fresh = json.loads(pathlib.Path("/tmp/report-scripted.json").read_text(encoding="utf-8"))
+          saved = json.loads(pathlib.Path("eval/report-scripted.json").read_text(encoding="utf-8"))
+
+          if fresh["summary"] != saved["summary"]:
+              print("eval/report-scripted.json устарел: summary разошёлся с текущим прогоном.")
+              print("Перегенерируйте: python -m eval.run --provider scripted --out eval/report-scripted")
+              sys.exit(1)
+
+          if len(fresh["rows"]) != len(saved["rows"]):
+              print(f"eval/report-scripted.json: строк {len(saved['rows'])}, "
+                    f"а прогон даёт {len(fresh['rows'])}.")
+              sys.exit(1)
+
+          print(f"eval scripted: совпадает ({len(fresh['rows'])} строк)")
+          PY
+
+      - name: Инварианты — сплошной аудит
+        run: python -m tools.agent.invariants --paths engine app.py campaign.py
