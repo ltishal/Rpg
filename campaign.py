@@ -273,7 +273,7 @@ def pending_check(reply, proposed=None, scene=None, *, defense_dc=None, check_dc
     # «длинный меч». Известное умение и характеристику сохраняем, остальное — мусор.
     if ability and ability.casefold() not in CHECK_ABILITIES and ability not in SPECIAL_ABILITIES:
         ability = ""
-    return {
+    check = {
         "id": uuid4().hex,
         "scene_id": _text((scene or {}).get("id"), 80),
         "kind": kind,
@@ -285,6 +285,12 @@ def pending_check(reply, proposed=None, scene=None, *, defense_dc=None, check_dc
         "effect": effect if (kind, effect) in (("damage", "hero_damage"), ("heal", "hero_heal")) else "",
         "ability": ability,
     }
+    # Привязка к существу не теряется по дороге в карточку: раньше world_target_id из
+    # предложения модели просто отбрасывался, и урон следующей карточки молча падал.
+    world_target_id = suggested.get("world_target_id")
+    if isinstance(world_target_id, str) and world_target_id.strip():
+        check["world_target_id"] = world_target_id.strip()[:100]
+    return check
 
 
 def check_instructions_in_card(reply, check):
