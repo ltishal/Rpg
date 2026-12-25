@@ -26,7 +26,8 @@ from engine.clock import advance_action
 from engine.combat import (
     COMBAT_PROMPT, advance_combat_round, combat_action_resolved, combat_context,
     combat_hp_header, combat_round_number, combat_status, combat_turn, hero_defense,
-    hostiles_in_scene, initiative_context, narrated_weapon, pass_mentioned, scene_threat_line,
+    hostiles_in_scene, initiative_context, narrated_weapon, pass_mentioned, pending_enemies,
+    scene_threat_line,
 )
 from engine.constructor import (
     CONSTRUCTOR_PROMPT, TYPES, constructor_context, learn_blueprint, recipe_matches, recipes, reconcile_project_claims,
@@ -299,7 +300,8 @@ def _engine_command(state, query, check):
             argument = action[2]
     if command not in ENGINE_COMMANDS:
         # Пас в бою — это ход врага, а не проза: «жду атаки воина» идёт через /guard.
-        if pass_mentioned(query) and (combat_context(state) or hostiles_in_scene(state)):
+        # В свободном режиме пас — рассказ мастеру: движок сам отметит, что враг ещё не действовал.
+        if pass_mentioned(query) and not is_free(state) and (combat_context(state) or hostiles_in_scene(state)):
             command = "/guard"
         else:
             return None
@@ -485,6 +487,8 @@ def prepare_narration(messages, game_state, action, check, result, *,
                                    "enemies": combat_status(game_state, battle)}
         if order := initiative_context(game_state, battle):
             state_context["combat"].update(order)
+    if pending := pending_enemies(game_state):
+        state_context["pending_enemies"] = pending
     if hostiles := hostiles_in_scene(game_state):
         state_context["hostiles"] = hostiles
         state_context["hostiles_line"] = scene_threat_line(game_state)

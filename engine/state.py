@@ -25,9 +25,9 @@ from engine.content_mode import normalize_content_fields
 from engine.combat import (
     COMBAT_PROMPT, SHOT_EVENT, announced_advantage, attack_defense, attack_target,
     bind_ranged_weapon, bounded_int,
-    combat_context,
+    combat_context, enemy_turn_line, enemy_turn_update, fight_enemies,
     hero_cover, hero_defense, narrated_attacker, narrated_ranged_check, narrated_weapon,
-    narrative_combat, profile,
+    narrative_combat, pass_mentioned, profile,
     safe_ability, situation_modifier,
 )
 from engine.constructor import (
@@ -1029,6 +1029,38 @@ def _apply_designs(merged, latest, action, blueprint_proposals, world_patches, e
     return design_log
 
 
+def _note_enemy_turn(merged, current, result, proposed, action):
+    """Ход врага (7.4.6): кто из врагов ещё не действовал после действия героя.
+
+    Герой сделал ход — в очередь встают все живые враги боя; враг, который действовал
+    (карточка с actor_id, разрешённый бросок врага, урон герою без карточки в свободном
+    режиме), из очереди выходит. Очередь лежит в enemy_pending (поле серверное), мастер
+    видит её в контексте как pending_enemies, игрок — строкой в подтверждённом результате.
+    """
+    if not fight_enemies(merged):
+        return
+    roster = {entity["id"] for entity in fight_enemies(merged)}
+    resolved_actor = ((result or {}).get("check") or {}).get("actor_id") if isinstance(result, dict) else None
+    proposed_actor = proposed.get("actor_id") if isinstance(proposed, dict) else None
+    acted = {ident for ident in (resolved_actor, proposed_actor) if ident in roster}
+    if merged.get("hp", 0) < current.get("hp", 0) and not acted:
+        # Урон герою без карточки (свободный режим): кто именно ударил, движок не видит.
+        acted = set(roster)
+    before_hp = {entity["id"]: entity.get("hp") for entity in fight_enemies(current)}
+    after_hp = {entity.get("id"): entity.get("hp") for entity in (merged.get("world_entities") or [])
+                if isinstance(entity, dict)}
+    hurt = any(type(after_hp.get(ident)) is int and type(hp) is int and after_hp[ident] < hp
+               for ident, hp in before_hp.items())
+    # Бросок героя разрешился, но мастер уже выдал следующую карточку героя (удар → урон):
+    # ход героя ещё идёт, очередь врага не открылась.
+    follow_up = isinstance(proposed, dict) and proposed.get("actor_id") not in roster
+    hero_check = result is not None and resolved_actor not in roster
+    hero_acted = bool(pass_mentioned(action)) or hurt or (hero_check and not follow_up)
+    merged["enemy_pending"] = enemy_turn_update(merged, hero_acted=hero_acted, enemies_acted=acted)
+    if line := enemy_turn_line(merged):
+        merged["effect_log"].append(line)
+
+
 def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, protected_target, effect_proposals, action, latest, rest, minute, previous_minute, plan, resolved_previous, previous_check, ammo_log, letter_log, trade_log, proposed, new_character):
     """Эффекты хода: урон/яды/горение, расход времени на действие, лог эффектов, карточка проверки."""
     if (npc_outcome and type(npc_outcome.get("hp_before")) is int
@@ -1091,6 +1123,7 @@ def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, p
                         merged["effect_log"] = [*(merged.get("effect_log") or []),
                                                 started["initiative_line"]]
         merged["combat"] = combat_context(merged)
+        _note_enemy_turn(merged, current, result, proposed, action)
         if check and check.get("kind") != "save" and hero_incapacitated(merged):
             merged["pending_check"] = check = None
         if check and not check.get("ammo") and check.get("id") != (previous_check or {}).get("id") and isinstance(proposed, dict):
@@ -1198,13 +1231,14 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
     # Never trust direct writes to engine-owned fields, including legacy extraction.
     for protected in ("active_effects", "effect_log", "mana", "max_mana", "hero_form",
                       "combat", "combat_rounds", "ability_cooldowns", "armor_equipped", "shield_equipped",
+                      "enemy_pending",
                       "world_second", "life_state", "weapon_equipped_id", "armor_equipped_id", "shield_equipped_id"):
         new_state.pop(protected, None)
     blueprint_proposals = new_state.pop("blueprints", None)
     for field in ("constructor", "casting_stat", "character_blueprints"):
         new_state.pop(field, None)
     world_patches = new_state.pop("world_entities", None)
-    (entities, next_check, npc_outcome, previous_location, proposed, protected_target,
+    (entities, next_check, npc_outcome, previous_location, proposed_check, protected_target,
      ranged_target, resolved_ammo, resolved_check, shot_weapon) = _resolve_combat_and_world(
         current, new_state, campaign_scene, world_patches, latest, action, result, plan,
         previous_check, resolved_previous, previous_minute, minute, elapsed, last_event_id,
@@ -1464,7 +1498,7 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
     _apply_level_progress(current, merged, new_state, messages, next_upgrade_level)
     _normalize_merged(current, merged)
     design_log = _apply_designs(merged, latest, action, blueprint_proposals, world_patches, equipment_receipt_story, inline_delta, new_character)
-    merged = _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, protected_target, effect_proposals, action, latest, rest, minute, previous_minute, plan, resolved_previous, previous_check, ammo_log, letter_log, trade_log, proposed, new_character)
+    merged = _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, protected_target, effect_proposals, action, latest, rest, minute, previous_minute, plan, resolved_previous, previous_check, ammo_log, letter_log, trade_log, proposed_check, new_character)
     merged["effect_log"] = [*(merged.get("effect_log") or []), *design_log, *quest_notes]
     # Отчёт об отсечённом — здесь, а не в цикле слияния: лог собирается заново
     # несколькими проходами ниже, и запись из середины пропадала.

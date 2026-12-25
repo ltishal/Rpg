@@ -283,6 +283,18 @@ def combat_context(state):
     return combat if target_id in live else {**combat, "target_id": live[0]}
 
 
+def hostiles_here(state):
+    """Записи живых враждебных существ рядом — для тех, кто считает по ним, а не по строкам."""
+    scene = state.get("scene") if isinstance(state.get("scene"), dict) else {}
+    location = scene.get("location")
+    if not location:
+        return []
+    return [entity for entity in records(state)
+            if entity.get("kind") in ("npc", "creature") and hostile(entity)
+            and key(entity.get("location")) in ("", key(location)) and is_present(entity)
+            and type(entity.get("hp")) is int and entity["hp"] > 0]
+
+
 def hostiles_in_scene(state):
     """Living hostile creatures/NPCs in the current scene, in the order the engine sees them.
 
@@ -297,17 +309,56 @@ def hostiles_in_scene(state):
     battle = combat_context(state)
     if battle:
         return [row for row in combat_status(state, battle) if row.get("status") == "active"]
-    rows = []
-    for entity in records(state):
-        if entity.get("kind") not in ("npc", "creature") or not hostile(entity):
-            continue
-        if key(entity.get("location")) not in ("", key(location)) or not is_present(entity):
-            continue
-        if type(entity.get("hp")) is not int or entity["hp"] <= 0:
-            continue
-        rows.append({"id": entity["id"], "name": entity["name"], "status": "active",
-                     "hp": entity["hp"], "max_hp": entity.get("max_hp", entity["hp"])})
-    return rows
+    return [{"id": entity["id"], "name": entity["name"], "status": "active",
+             "hp": entity["hp"], "max_hp": entity.get("max_hp", entity["hp"])}
+            for entity in hostiles_here(state)]
+
+
+def fight_enemies(state):
+    """Живые враги текущего боя: участники combat, а без него — враждебные существа рядом.
+
+    Бой из рассказа (narrative_combat) ведёт combat, бой в свободном режиме — нет:
+    там враги просто враждебные существа сцены. Очередь хода врага нужна обоим.
+    """
+    battle = combat_context(state)
+    if battle:
+        return [entity for entity in encounter_roster(state, battle)
+                if combatant_available(entity, battle.get("location"))]
+    return hostiles_here(state)
+
+
+def enemy_turn_update(state, *, hero_acted, enemies_acted):
+    """Кто из врагов ещё не действовал после действия героя: список id для enemy_pending.
+
+    Герой сделал ход — в очередь встают все живые враги боя. Враг, который действовал
+    (enemies_acted), из очереди выходит. Погибшие и ушедшие из боя в очередь не попадают
+    и из неё выбывают.
+    """
+    live = [entity["id"] for entity in fight_enemies(state)]
+    pending = state.get("enemy_pending")
+    pending = [ident for ident in pending if ident in live] if isinstance(pending, list) else []
+    if hero_acted:
+        pending = list(live)
+    return [ident for ident in pending if ident not in enemies_acted]
+
+
+def pending_enemies(state):
+    """Враги, которые ещё не действовали после действия героя: [{id, name}] в порядке боя."""
+    pending = state.get("enemy_pending")
+    if not isinstance(pending, list):
+        return []
+    return [{"id": entity["id"], "name": entity.get("name") or "Противник"}
+            for entity in fight_enemies(state) if entity["id"] in pending]
+
+
+def enemy_turn_line(state):
+    """Строка о неотыгранном ходе врага для подтверждённого результата хода."""
+    rows = pending_enemies(state)
+    if not rows:
+        return ""
+    names = ", ".join(f"«{row['name']}»" for row in rows)
+    verb = "не действовал" if len(rows) == 1 else "не действовали"
+    return f"Ход врага не отыгран: {names} ещё {verb} в этом раунде."
 
 
 def scene_threat_line(state):
@@ -953,6 +1004,8 @@ def combat_turn(original, command, argument, roller=None):
     advance_action(state, 6)
     state["combat"] = combat
     state["combat"] = combat_context(state)
+    # Раунд движка отыгран целиком: и герой, и враги уже действовали — очередь врага пуста.
+    state["enemy_pending"] = []
     if state["combat"] and not any("остаётся с" in line for line in log):
         # Раунд без урона (промах, защита, лечение) — иначе игрок не знает остатка.
         live = [entity for entity in encounter_roster(state, state["combat"])
@@ -971,5 +1024,5 @@ def combat_turn(original, command, argument, roller=None):
 
 
 COMBAT_PROMPT = """
-У существ и NPC при вступлении в бой указывай threat и combat_profile:{style,resistances,abilities}. style: balanced/aggressive/defensive/caster. resistances: ключи physical/fire/cold/lightning/poison/arcane/radiant/shadow со значением resistant/immune/vulnerable. abilities: [{name,dice,element,cost,cooldown,hits,automatic}]. cost в мане, cooldown в раундах. Эти параметры проверяет сервер: сильный суммарный урон требует затрат маны и перезарядки, учитывается уровень героя или угроза существа. ability_cooldowns — оставшиеся боевые раунды, 0 означает готовность. Не объявляй применение недоступной способности. Для уже изученной способности героя можно передать такой же объект в abilities[].mechanics. При обычной атаке NPC объявляй имя атакующего и одну формулу, DC атаки по герою определит сервер. При атаке героя по существу называй только формулу броска и не пиши свой DC: сложность — Защита цели, её подставит сервер и покажет в карточке проверки. Укрытие и положение цели описывай словами, поправку к Защите сервер применит сам. Результаты combat и rule_effect считай готовыми фактами. В combat.enemies перечислены участники текущего боя. Учитывай состояние каждого по его ID. После победы над одной целью не объявляй завершение, пока в списке есть active. Не объявляй исход удара раньше урона: пока hp существа выше нуля, оно в сознании и может действовать. «Падает и больше не поднимается» допустимо только когда урон уже применён и hp стало 0 — иначе на следующем ходу придётся себе противоречить. Для подтверждённого бегства запиши status «сбежал» и дословную фразу о событии в world_entities. Сохрани HP беглеца. Начало боя показывай явно: перечисли противников, у каждого свой HP в виде «имя» — X/Y HP, цель пометь. HP бери только из combat.enemies (hp, max_hp) и из строк движка: не придумывай цифры, не округляй, не выводи здоровье из описаний ран и не заставляй игрока выяснять его самому. Опыт за победу над существом начисляет сервер по его классу угрозы — и когда существо напало первым, и когда герой напал на него сам. Напал на мирного NPC — укажи ему threat при вступлении в бой. В контексте hostiles — живые враждебные рядом: каждый из них действует в свой ход и не может стоять без дела, пока герой рядом. Если игрок пасует — в этот же ответ разыграй ход врага одной формулой с actor_id. В combat.order — порядок инициативы этого боя: первое имя открывает раунд. Если combat.enemy_first — раунд начинает враг: его ход идёт до действия героя, одной формулой с actor_id.
+У существ и NPC при вступлении в бой указывай threat и combat_profile:{style,resistances,abilities}. style: balanced/aggressive/defensive/caster. resistances: ключи physical/fire/cold/lightning/poison/arcane/radiant/shadow со значением resistant/immune/vulnerable. abilities: [{name,dice,element,cost,cooldown,hits,automatic}]. cost в мане, cooldown в раундах. Эти параметры проверяет сервер: сильный суммарный урон требует затрат маны и перезарядки, учитывается уровень героя или угроза существа. ability_cooldowns — оставшиеся боевые раунды, 0 означает готовность. Не объявляй применение недоступной способности. Для уже изученной способности героя можно передать такой же объект в abilities[].mechanics. При обычной атаке NPC объявляй имя атакующего и одну формулу, DC атаки по герою определит сервер. При атаке героя по существу называй только формулу броска и не пиши свой DC: сложность — Защита цели, её подставит сервер и покажет в карточке проверки. Укрытие и положение цели описывай словами, поправку к Защите сервер применит сам. Результаты combat и rule_effect считай готовыми фактами. В combat.enemies перечислены участники текущего боя. Учитывай состояние каждого по его ID. После победы над одной целью не объявляй завершение, пока в списке есть active. Не объявляй исход удара раньше урона: пока hp существа выше нуля, оно в сознании и может действовать. «Падает и больше не поднимается» допустимо только когда урон уже применён и hp стало 0 — иначе на следующем ходу придётся себе противоречить. Для подтверждённого бегства запиши status «сбежал» и дословную фразу о событии в world_entities. Сохрани HP беглеца. Начало боя показывай явно: перечисли противников, у каждого свой HP в виде «имя» — X/Y HP, цель пометь. HP бери только из combat.enemies (hp, max_hp) и из строк движка: не придумывай цифры, не округляй, не выводи здоровье из описаний ран и не заставляй игрока выяснять его самому. Опыт за победу над существом начисляет сервер по его классу угрозы — и когда существо напало первым, и когда герой напал на него сам. Напал на мирного NPC — укажи ему threat при вступлении в бой. В контексте hostiles — живые враждебные рядом: каждый из них действует в свой ход и не может стоять без дела, пока герой рядом. Если игрок пасует — в этот же ответ разыграй ход врага одной формулой с actor_id. В combat.order — порядок инициативы этого боя: первое имя открывает раунд. Если combat.enemy_first — раунд начинает враг: его ход идёт до действия героя, одной формулой с actor_id. Если pending_enemies не пуст — эти враги ещё не действовали в этом раунде: отыграй их ход в этом же ответе (в обычном режиме — одной формулой с actor_id, в свободном — уроном герою через hp_delta или эффект damage).
 """
