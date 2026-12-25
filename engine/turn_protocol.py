@@ -42,6 +42,9 @@ SERVER_OWNED = {
     'finished', 'fallen', 'character_setup_pending', 'last_state_event_id',
     # Репутацию считает engine/crime.py по свидетелям; мастер её не двигает.
     'reputation',
+    # Журнал урона пишет движок в момент изменения HP (engine/damage_log.py): мастер
+    # только читает его как last_hit/damage_log и не может переписать историю.
+    'damage_log',
 }
 
 

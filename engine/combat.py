@@ -14,6 +14,7 @@ from engine.rules import THREAT_PROFILE, VICTORY_XP as VICTORY_XP
 # 7.4.3: award_victory переехала в engine/victory.py (лист графа: её зовут и effects,
 # которые не могут импортировать combat). Реэкспорт оставлен для прежних импортов.
 from engine.victory import award_victory as award_victory
+from engine import damage_log
 PROFILES = THREAT_PROFILE
 
 # PROFILES и VICTORY_XP живут в engine/rules.py с 7.0.0: их читает и сводка хода.
@@ -591,7 +592,15 @@ def strike(attacker, defender, ability, bonus, defense, resistances, roller):
                          for _ in range(hits)]
         damage += sum(enchant_parts)
         display += f" + {'+'.join(map(str, enchant_parts))} ({ELEMENT_LABEL[enchant_element]})"
+    before = defender.get("hp")
     lost = -change_pool(defender, "hp", -damage)
+    # Журнал урона (7.4.4): кто, сколько, чем, когда. Держатель журнала — лист героя:
+    # он есть и когда бьёт герой, и когда бьют героя.
+    holder = defender if isinstance(defender.get("world_entities"), list) else attacker
+    if isinstance(holder.get("world_entities"), list):
+        damage_log.record(holder, target=("hero" if defender is holder else (defender.get("id") or defender.get("name"))),
+                          name=defender.get("name") or "Герой", hp_before=before, hp_after=defender.get("hp"),
+                          source=move, minute=holder.get("world_minute"), actor=attacker.get("name") or "герой")
     return f"{hit} Урон: {display}. «{target}» теряет {lost} HP и остаётся с {defender['hp']}/{defender['max_hp']} HP."
 
 

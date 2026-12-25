@@ -48,12 +48,13 @@ from engine.equipment import ammo_kind, consume_ammo, equipment_spec
 from engine.quests import active_quest_items, apply_quest_events, merge_quests, reconcile_quest_transfers
 from engine.rejections import EVIDENCE, collect
 from engine.rewards import level_for_xp, settle_rewards, xp_threshold_for_level
+from engine import damage_log
 from engine.turn_protocol import (KNOWN_FIELDS, SERVER_OWNED, evidence_ok,
                                   grounded_event, validate_delta)
 from engine.world import (
     DEAD_STATES, NPC_CONTINUITY_PROMPT, WORLD_PROMPT, apply_npc_damage, bind_damage_target, combat_ready,
     damage_refusal_line, default_threat, entity_names, entry_roles, inherit_damage_target, is_present,
-    key as world_key, life_state,
+    key as world_key, life_state, text,
     merge_entities, migrate_legacy_peaceful, npc_damage,
     restore_scene_people, sync_life, world_context,
 )
@@ -107,7 +108,10 @@ DEFAULT_STATE = {
     # Режим содержания: обычный или 18+. Поле сервера: модель его не меняет, включает
     # игрок отдельным запросом и только по согласию (content_consent — запись согласия).
     "content_mode": "standard",
-    "content_consent": None
+    "content_consent": None,
+    # Журнал урона (7.4.4): кто, сколько, чем, когда. Пишет только движок (engine/damage_log.py),
+    # модель только читает; поле в SERVER_OWNED.
+    "damage_log": [],
 }
 
 # Основные поля листа и краткие условия текущих квестов для мастера.
@@ -585,10 +589,12 @@ def _model_state_for_extraction(current, action, latest, result, plan, next_upgr
     """Снимок состояния для промпта извлечения: что видит мастер, а не весь лист."""
     model_state = {key: value for key, value in current.items()
                    if key not in {"xp_event_ids", "quest_xp_awards", "quest_xp_paid_ids",
-                                  "last_state_event_id", "level_history", "world_entities", "active_effects", "effect_log"}}
+                                  "last_state_event_id", "level_history", "world_entities", "active_effects",
+                                  "effect_log", "damage_log"}}
     model_state["facts"] = facts_context(current.get("facts"), action + " " + latest)
     model_state["world_entities"] = world_context(current, action + " " + latest, player_query=action)
     model_state["active_effects"] = effect_context(current)
+    model_state["damage_log"] = damage_log.context(current)
     model_state["constructor"] = constructor_context(current, action)
     active_events = [event for event in (current.get("agenda") or [])
                      if isinstance(event, dict) and event.get("status") == "scheduled"]
@@ -944,6 +950,11 @@ def _apply_hp_and_death(current, merged, new_state, result, rest, history, lates
                                               and not (delta < 0 and descriptive_damage(evidence))) else before
         merged["max_hp"] = current.get("max_hp", DEFAULT_STATE["max_hp"])
     merged["hp"] = max(0, min(int(merged.get("hp", 0) or 0), int(merged.get("max_hp", 1) or 1)))
+    if (not new_character and type(before) is int and merged["hp"] < before):
+        damage_log.record(merged, target="hero", name=merged.get("name") or "Герой",
+                          hp_before=before, hp_after=merged["hp"],
+                          source=text(evidence, 80) if isinstance(evidence, str) and evidence.strip() else "урон по рассказу",
+                          minute=merged.get("world_minute"))
     # Смерть героя решает hp, а не проза. Правило нуля живёт отдельно от боя.
     if not new_character:
         merged["death_mode"] = normalize_death_mode(current.get("death_mode"))
@@ -1020,6 +1031,14 @@ def _apply_designs(merged, latest, action, blueprint_proposals, world_patches, e
 
 def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, protected_target, effect_proposals, action, latest, rest, minute, previous_minute, plan, resolved_previous, previous_check, ammo_log, letter_log, trade_log, proposed, new_character):
     """Эффекты хода: урон/яды/горение, расход времени на действие, лог эффектов, карточка проверки."""
+    if (npc_outcome and type(npc_outcome.get("hp_before")) is int
+            and type(npc_outcome.get("hp_after")) is int
+            and npc_outcome["hp_after"] < npc_outcome["hp_before"]):
+        # Подписанный урон по карточке — тот же журнал, что и урон эффектом.
+        damage_log.record(merged, target=npc_outcome.get("id"), name=npc_outcome.get("name") or "",
+                          hp_before=npc_outcome["hp_before"], hp_after=npc_outcome["hp_after"],
+                          source=text(((result or {}).get("check") or {}).get("title"), 80) or "подписанный урон",
+                          minute=minute)
     if new_character:
         apply_character_blueprints(merged)
         merged.pop("character_setup_pending", None)

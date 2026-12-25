@@ -48,6 +48,7 @@ from engine.state import (
     _inventory_with_ids, _item_name, _next_upgrade_level, _recent_event_outcomes, message_event_id,
 )
 from engine.turn_protocol import DeltaStream, PROTOCOL_PROMPT
+from engine import damage_log
 from engine.world import NPC_CONTINUITY_PROMPT, WORLD_PROMPT, npc_damage, records, world_context
 from party_store import PartyConflict
 from time import perf_counter
@@ -465,6 +466,8 @@ def prepare_narration(messages, game_state, action, check, result, *,
     state_context["world_entities"] = world_context(
         game_state, lookup, player_query=query, association_scores=scores)
     state_context["active_effects"] = effect_context(game_state)
+    # Журнал урона: хвост последних попаданий (кто, сколько, чем, когда). Пишет движок.
+    state_context["damage_log"] = damage_log.context(game_state)
     resolutions = [message["resolution"][:220] for message in history[-32:]
                    if message.get("role") == "assistant" and isinstance(message.get("resolution"), str)
                    and any(marker in message["resolution"] for marker in ("Отклонено:", "Размен выполнен:", "Куплено:"))]
@@ -1061,6 +1064,9 @@ def commit_party_turn(parties, owner, party_id, revision, request_id, *,
         if isinstance(event, dict) and event.get("no_report") and event.get("id") not in previous_events:
             details.append(f"{event['title']}: {event['outcome']}")
     details.extend(effect_log)
+    # Сверка прозы с листом (7.4.4): называет мастер число HP не то, что в листе, — строка
+    # в подтверждённом результате. Движок правит только то, что распознал.
+    details.extend(damage_log.mismatch_lines(updated, reply.get("content") or ""))
     if details and state.get("race") and state.get("class") and not state.get("character_setup_pending"):
         reply["resolution"] = " · ".join(details)
     saved = parties.commit(owner, party_id, revision, request_id, updated, reply,

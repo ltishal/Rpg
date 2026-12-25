@@ -8,6 +8,7 @@ from uuid import uuid4
 from engine.world import records, merge_entities, key, text, KINDS, life_state
 from engine.death import write_zero_state
 from engine.victory import award_victory
+from engine import damage_log
 
 STATS = {'str','dex','con','int','wis','cha'}
 CONTROLS = {'sleep','paralysis','hypnosis','fear','restrained','stun','silence','other'}
@@ -293,7 +294,10 @@ def _apply(state, p, minute, evidence, blocked_hp):
         amount=integer(p.get('amount'),1,300)
         before=obj.get('hp')
         delta=change_pool(obj,'hp',amount if typ=='heal' else -amount)
-        if typ=='damage': _pay_victory(state,obj,before)
+        if typ=='damage':
+            damage_log.record(state,target=ident,name=label(obj),hp_before=before,
+                              hp_after=obj.get('hp'),source=name,minute=minute)
+            _pay_victory(state,obj,before)
         return f'{label(obj)}: {delta:+} HP'
     if typ=='drain':
         resource=p.get('resource'); need(isinstance(resource,str) and resource in ('hp','mana'),'Неизвестный ресурс')
@@ -306,7 +310,10 @@ def _apply(state, p, minute, evidence, blocked_hp):
         if amount:
             before=obj.get('hp')
             change_pool(obj,resource,-amount); change_pool(dest,resource,amount)
-            if resource=='hp': _pay_victory(state,obj,before)
+            if resource=='hp':
+                damage_log.record(state,target=ident,name=label(obj),hp_before=before,
+                                  hp_after=obj.get('hp'),source=name,minute=minute)
+                _pay_victory(state,obj,before)
         return f'{label(obj)} → {label(dest)}: {amount} {"HP" if resource=="hp" else "маны"}'
     if typ=='move':
         dest=target(state,p.get('destination')); need(dest.get('kind')=='location','Назначение должно быть локацией')
@@ -371,9 +378,13 @@ def advance_effects(state, minute):
                 interval=integer(e.get('interval'),1,MAX_DURATION); amount=integer(e.get('amount'),1,100)
                 operation=e.get('operation'); need(operation in ('damage','heal'),'Неизвестный эффект')
                 obj=target(state,e.get('target')); total=0; ticks=0
+                before=obj.get('hp')
                 while remaining and due<=minute:
                     delta=change_pool(obj,'hp',amount if operation=='heal' else -amount)
                     total+=delta; ticks+=1; remaining-=1; due+=interval
+                if ticks and operation=='damage':
+                    damage_log.record(state,target=e.get('target'),name=label(obj),hp_before=before,
+                                      hp_after=obj.get('hp'),source=e.get('name') or 'Эффект',minute=minute)
                 if ticks: reports.append(f'{e.get("name","Эффект")}: {label(obj)} {total:+} HP ({ticks} сраб.)')
                 if not remaining: continue
                 e.update(remaining=remaining,next_tick=due)
