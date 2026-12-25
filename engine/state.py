@@ -1087,6 +1087,9 @@ def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, p
                 started = narrative_combat(merged, target)
                 if started:
                     merged["combat"] = started
+                    if started.get("initiative_line"):
+                        merged["effect_log"] = [*(merged.get("effect_log") or []),
+                                                started["initiative_line"]]
         merged["combat"] = combat_context(merged)
         if check and check.get("kind") != "save" and hero_incapacitated(merged):
             merged["pending_check"] = check = None

@@ -26,7 +26,7 @@ from engine.clock import advance_action
 from engine.combat import (
     COMBAT_PROMPT, advance_combat_round, combat_action_resolved, combat_context,
     combat_hp_header, combat_round_number, combat_status, combat_turn, hero_defense,
-    hostiles_in_scene, narrated_weapon, pass_mentioned, scene_threat_line,
+    hostiles_in_scene, initiative_context, narrated_weapon, pass_mentioned, scene_threat_line,
 )
 from engine.constructor import (
     CONSTRUCTOR_PROMPT, TYPES, constructor_context, learn_blueprint, recipe_matches, recipes, reconcile_project_claims,
@@ -483,6 +483,8 @@ def prepare_narration(messages, game_state, action, check, result, *,
         state_context["combat"] = {"target_id": battle["target_id"],
                                    "round": combat_round_number(game_state),
                                    "enemies": combat_status(game_state, battle)}
+        if order := initiative_context(game_state, battle):
+            state_context["combat"].update(order)
     if hostiles := hostiles_in_scene(game_state):
         state_context["hostiles"] = hostiles
         state_context["hostiles_line"] = scene_threat_line(game_state)

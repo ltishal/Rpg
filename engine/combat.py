@@ -337,12 +337,39 @@ def pass_mentioned(action):
     )
 
 
-def narrative_combat(state, target):
+def roll_initiative(state, enemies, roller=None):
+    """Броски инициативы героя и врагов: [(id или None, сумма, имя), ...] по убыванию.
+
+    Сумма героя — d20 + Ловкость, врага — d20 + боевой бонус (атака профиля минус 3).
+    Один код для командного боя (/attack) и для боя из рассказа: иначе порядок ходов
+    зависел бы от того, как бой начался.
+    """
+    roller = roller or randint
+    hero = roller(1, 20) + hero_stat(state, "dex") + check_bonus(state, "dex")
+    initiative = [(None, hero, state.get("name") or "Герой")]
+    for entity in enemies:
+        bonus = max(0, profile(entity)["attack"] - 3) + check_bonus(state, "dex", entity["id"])
+        initiative.append((entity["id"], roller(1, 20) + bonus, entity.get("name") or "Противник"))
+    initiative.sort(key=lambda actor: actor[1], reverse=True)
+    return initiative
+
+
+def initiative_line(initiative):
+    """Строка об инициативе для ответа движка и подтверждённого результата хода."""
+    scores = ", ".join(f"{name} {score}" for ident, score, name in initiative)
+    return f"Инициатива: {scores}. Первым действует «{initiative[0][2]}»."
+
+
+def narrative_combat(state, target, roller=None):
     """Бой из рассказа: герой напал на существо — заводим тот же combat, что и /attack.
 
     Без этого «боем» оставался только рассказ мастера: ни раунда, ни списка врагов в
     контексте, и противник мог простоять весь бой (журнал 24.12: воин-авантюрист
     получил удар, но в контексте хода его врагом никто не назвал).
+
+    Порядок ходов бросается так же, как в /attack (roll_initiative): не «герой всегда
+    первый», а d20+Ловкость против d20+боевого бонуса врага. Строка об инициативе
+    кладётся в бой и попадает в подтверждённый результат хода.
     """
     if combat_context(state) or not isinstance(target, dict):
         return None
@@ -355,8 +382,10 @@ def narrative_combat(state, target):
         return None
     if type(target.get("hp")) is not int or target["hp"] <= 0:
         return None
+    initiative = roll_initiative(state, [target], roller)
     return {"target_id": ident, "location": location, "round": 0, "enemy_ids": [ident],
-            "initiative": [None, ident], "enemy_cooldowns": {}}
+            "initiative": [actor[0] for actor in initiative], "enemy_cooldowns": {},
+            "initiative_line": initiative_line(initiative)}
 
 
 def combat_status(state, battle):
@@ -501,19 +530,44 @@ def combat_hp_header(state):
     return f"{head}\nПротивники: " + " · ".join(parts)
 
 
+def initiative_context(state, battle):
+    """Порядок инициативы текущего боя для контекста хода мастера.
+
+    order — имена действующих по убыванию инициативы, первое открывает раунд;
+    enemy_first — раунд начинает враг, а не герой. Вышедшие из боя и погибшие
+    пропускаются, чтобы первым в списке был тот, кто действительно ходит.
+    Пустой словарь — у старых сохранений без порядка: контекст боя остаётся прежним.
+    """
+    if not isinstance(battle, dict):
+        return {}
+    roster = {entity["id"]: entity for entity in encounter_roster(state, battle)}
+    location = battle.get("location")
+    order = []
+    first_hero = None
+    for ident in battle.get("initiative") or []:
+        if ident is None:
+            if first_hero is None:
+                first_hero = True
+            order.append(state.get("name") or "Герой")
+        elif isinstance(ident, str):
+            entity = roster.get(ident)
+            if entity is None or not combatant_available(entity, location):
+                continue
+            if first_hero is None:
+                first_hero = False
+            order.append(entity.get("name") or "Противник")
+    if not order:
+        return {}
+    return {"order": order, "enemy_first": first_hero is False}
+
+
 def start_encounter(state, enemies, roller, log):
     # HP выводится первой строкой ответа: до бросков, до инициативы, до урона.
     summary = enemy_roster_line(enemies, enemies[0]["id"] if enemies else None)
     if summary:
         log.insert(0, summary)
-    hero = roller(1, 20) + hero_stat(state, "dex") + check_bonus(state, "dex")
-    initiative = [(None, hero, state.get("name") or "Герой")]
-    for entity in enemies:
-        bonus = max(0, profile(entity)["attack"] - 3) + check_bonus(state, "dex", entity["id"])
-        initiative.append((entity["id"], roller(1, 20) + bonus, entity["name"]))
-    initiative.sort(key=lambda actor: actor[1], reverse=True)
-    scores = ", ".join(f"{name} {score}" for ident, score, name in initiative)
-    log.append(f"Инициатива: {scores}. Первым действует «{initiative[0][2]}».")
+    initiative = roll_initiative(state, enemies, roller)
+    log.append(initiative_line(initiative))
     return {"target_id": enemies[0]["id"], "location": state["scene"]["location"], "round": 0,
             "enemy_ids": [enemy["id"] for enemy in enemies],
             "initiative": [actor[0] for actor in initiative], "enemy_cooldowns": {}}
@@ -917,5 +971,5 @@ def combat_turn(original, command, argument, roller=None):
 
 
 COMBAT_PROMPT = """
-У существ и NPC при вступлении в бой указывай threat и combat_profile:{style,resistances,abilities}. style: balanced/aggressive/defensive/caster. resistances: ключи physical/fire/cold/lightning/poison/arcane/radiant/shadow со значением resistant/immune/vulnerable. abilities: [{name,dice,element,cost,cooldown,hits,automatic}]. cost в мане, cooldown в раундах. Эти параметры проверяет сервер: сильный суммарный урон требует затрат маны и перезарядки, учитывается уровень героя или угроза существа. ability_cooldowns — оставшиеся боевые раунды, 0 означает готовность. Не объявляй применение недоступной способности. Для уже изученной способности героя можно передать такой же объект в abilities[].mechanics. При обычной атаке NPC объявляй имя атакующего и одну формулу, DC атаки по герою определит сервер. При атаке героя по существу называй только формулу броска и не пиши свой DC: сложность — Защита цели, её подставит сервер и покажет в карточке проверки. Укрытие и положение цели описывай словами, поправку к Защите сервер применит сам. Результаты combat и rule_effect считай готовыми фактами. В combat.enemies перечислены участники текущего боя. Учитывай состояние каждого по его ID. После победы над одной целью не объявляй завершение, пока в списке есть active. Не объявляй исход удара раньше урона: пока hp существа выше нуля, оно в сознании и может действовать. «Падает и больше не поднимается» допустимо только когда урон уже применён и hp стало 0 — иначе на следующем ходу придётся себе противоречить. Для подтверждённого бегства запиши status «сбежал» и дословную фразу о событии в world_entities. Сохрани HP беглеца. Начало боя показывай явно: перечисли противников, у каждого свой HP в виде «имя» — X/Y HP, цель пометь. HP бери только из combat.enemies (hp, max_hp) и из строк движка: не придумывай цифры, не округляй, не выводи здоровье из описаний ран и не заставляй игрока выяснять его самому. Опыт за победу над существом начисляет сервер по его классу угрозы — и когда существо напало первым, и когда герой напал на него сам. Напал на мирного NPC — укажи ему threat при вступлении в бой. В контексте hostiles — живые враждебные рядом: каждый из них действует в свой ход и не может стоять без дела, пока герой рядом. Если игрок пасует — в этот же ответ разыграй ход врага одной формулой с actor_id.
+У существ и NPC при вступлении в бой указывай threat и combat_profile:{style,resistances,abilities}. style: balanced/aggressive/defensive/caster. resistances: ключи physical/fire/cold/lightning/poison/arcane/radiant/shadow со значением resistant/immune/vulnerable. abilities: [{name,dice,element,cost,cooldown,hits,automatic}]. cost в мане, cooldown в раундах. Эти параметры проверяет сервер: сильный суммарный урон требует затрат маны и перезарядки, учитывается уровень героя или угроза существа. ability_cooldowns — оставшиеся боевые раунды, 0 означает готовность. Не объявляй применение недоступной способности. Для уже изученной способности героя можно передать такой же объект в abilities[].mechanics. При обычной атаке NPC объявляй имя атакующего и одну формулу, DC атаки по герою определит сервер. При атаке героя по существу называй только формулу броска и не пиши свой DC: сложность — Защита цели, её подставит сервер и покажет в карточке проверки. Укрытие и положение цели описывай словами, поправку к Защите сервер применит сам. Результаты combat и rule_effect считай готовыми фактами. В combat.enemies перечислены участники текущего боя. Учитывай состояние каждого по его ID. После победы над одной целью не объявляй завершение, пока в списке есть active. Не объявляй исход удара раньше урона: пока hp существа выше нуля, оно в сознании и может действовать. «Падает и больше не поднимается» допустимо только когда урон уже применён и hp стало 0 — иначе на следующем ходу придётся себе противоречить. Для подтверждённого бегства запиши status «сбежал» и дословную фразу о событии в world_entities. Сохрани HP беглеца. Начало боя показывай явно: перечисли противников, у каждого свой HP в виде «имя» — X/Y HP, цель пометь. HP бери только из combat.enemies (hp, max_hp) и из строк движка: не придумывай цифры, не округляй, не выводи здоровье из описаний ран и не заставляй игрока выяснять его самому. Опыт за победу над существом начисляет сервер по его классу угрозы — и когда существо напало первым, и когда герой напал на него сам. Напал на мирного NPC — укажи ему threat при вступлении в бой. В контексте hostiles — живые враждебные рядом: каждый из них действует в свой ход и не может стоять без дела, пока герой рядом. Если игрок пасует — в этот же ответ разыграй ход врага одной формулой с actor_id. В combat.order — порядок инициативы этого боя: первое имя открывает раунд. Если combat.enemy_first — раунд начинает враг: его ход идёт до действия героя, одной формулой с actor_id.
 """
