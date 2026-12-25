@@ -8,7 +8,6 @@ import os
 import re
 import unicodedata
 import json
-import random
 import secrets
 import sqlite3
 import hashlib
@@ -23,25 +22,23 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from flask import Flask, request, jsonify, Response, render_template, stream_with_context
-from itsdangerous import BadSignature, URLSafeSerializer
+from itsdangerous import URLSafeSerializer
 from openai import OpenAI
 
-from campaign import CANCEL_CHECK_COMMAND, CANCEL_CHECK_REPLY, active_check, formula_key, roll_result
+from campaign import CANCEL_CHECK_COMMAND, CANCEL_CHECK_REPLY, active_check
 from engine.api_budget import ApiBudget, BudgetExceeded, estimated_units
 from engine.brief import turn_brief
-from engine.combat import adjust_damage, profile
 from engine.death import (choice_catalog, death_mode_catalog, normalize_choice,
                           normalize_death_mode)
-from engine.story_mode import (SKIP_CHECK_COMMAND, SKIP_CHECK_ERROR, is_free,
+from engine.story_mode import (SKIP_CHECK_COMMAND, SKIP_CHECK_ERROR,
                                normalize_story_mode, skippable_check, story_mode_catalog)
 from engine.content_mode import (CONSENT_REQUIRED, CONSENT_VERSION, DISCLAIMER_TEXT, MATURE,
                                  content_mode_catalog, normalize_content_fields,
                                  normalize_content_mode)
-from engine.effects import control_restriction
-from engine.equipment import require_ammo
 from engine import repair
 from engine.memory import fold as fold_memory
 from engine.rejections import Rejections
+from engine.rolls import resolve_roll, roll_dice, signed_roll
 from engine.turn_protocol import check_delta_types, payload_json
 from engine.provider import ProviderConfigError, resolve_provider
 from copy import deepcopy
@@ -66,7 +63,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.4.9"
+APP_REVISION = "world-alpha7.4.10"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -555,7 +552,6 @@ SUMMARY_PROMPT = """
 Обнови краткую память кампании по прежнему резюме и новым событиям. Сохрани имена и принадлежность NPC, решения, обещания, условия и награды открытых квестов, важные предметы и зацепки. Привязывай события к месту и квесту, отмечай уже закрытые задачи и выданные награды. Укажи последнее место и открытую угрозу. Замени устаревшее, объедини дубли. Не сочиняй нового. До 10 коротких пунктов, без пересказа реплик, описаний внешности, бросков и текущих чисел листа.
 """
 
-DICE_RE = re.compile(r"^\s*(\d*)d(\d+)(?:(kh|kl)(\d+))?([+-]\d+)?\s*$", re.IGNORECASE)
 
 KEEP_RECENT = 6
 SUMMARY_BATCH_MESSAGES = 4
@@ -733,43 +729,6 @@ def _schedule_summary(messages, session_id, turn_id, party_id=None):
 
 
 
-def roll_dice(expr):
-    key = formula_key(expr)
-    if key is None:
-        raise ValueError("Формат: 1d20+3, 2d6, d100-1, 2d20kh1+1, 2d20kl1+1 или сумма вроде 1d6+2+1d4")
-    if isinstance(key, tuple) and key and key[0] == "sum":
-        # Сумма кубиков: кубик оружия и кубик чара бросаются одним запросом.
-        rolls, kept, total = [], [], 0
-        for sign, count, sides, keep, keep_count in key[1]:
-            if count:
-                chunk = [random.randint(1, sides) for _ in range(count)]
-                rolls.extend(chunk)
-                chosen = sorted(chunk, reverse=keep == "kh")[:keep_count] if keep else chunk
-                kept.extend(chosen)
-                total += sign * sum(chosen)
-            else:
-                total += sign * keep_count
-        return {"expr": expr, "rolls": rolls, "kept": kept, "mod": total - sum(kept), "total": total}
-    m = DICE_RE.match(expr or "")
-    if not m:
-        raise ValueError("Формат: 1d20+3, 2d6, d100-1, 2d20kh1+1 или 2d20kl1+1")
-    count = int(m.group(1) or "1")
-    sides = int(m.group(2))
-    keep_mode, keep_count_text, modifier = m.groups()[2:]
-    mod = int(modifier or "0")
-    if not (1 <= count <= 100):
-        raise ValueError("Кубиков 1..100")
-    if not (2 <= sides <= 1000):
-        raise ValueError("Сторон 2..1000")
-    keep_count = int(keep_count_text) if keep_mode else count
-    if not 1 <= keep_count <= count:
-        raise ValueError("Число учитываемых кубиков должно быть от 1 до числа бросков")
-    rolls = [random.randint(1, sides) for _ in range(count)]
-    kept = sorted(rolls, reverse=keep_mode.lower() == "kh")[:keep_count] if keep_mode else rolls
-    result = {"expr": expr, "rolls": rolls, "mod": mod, "total": sum(kept) + mod}
-    if keep_mode:
-        result["kept"] = kept
-    return result
 
 
 def clean_json(text):
@@ -783,15 +742,7 @@ def clean_json(text):
 
 
 def _signed_roll(message, state, history, *, party=None):
-    if not message or not isinstance(message.get("roll_receipt"), str):
-        return None
-    try:
-        roll = ROLL_SIGNER.loads(message["roll_receipt"])
-    except BadSignature as exc:
-        raise ValueError("Бросок не удалось подтвердить. Обновите ход и повторите бросок.") from exc
-    if party and (roll.get("party_id"), roll.get("revision")) != (party["id"], party["revision"]):
-        raise ValueError("Этот бросок сделан в другой версии партии. Бросьте кубик снова.")
-    return roll_result(active_check(state, history), roll)
+    return signed_roll(message, state, history, party=party, signer=ROLL_SIGNER)
 
 
 def _fetch_state_delta(turn_id, state_messages, is_setup):
@@ -1308,11 +1259,13 @@ def api_death_modes():
 
 
 @app.route("/api/roll", methods=["POST"])
+@app.route("/api/roll", methods=["POST"])
 def api_roll():
     data = request.get_json(silent=True) or {}
     try:
         party = None
-        if not isinstance(data,dict): return jsonify({"error":"Ожидается JSON-объект."}),400
+        if not isinstance(data, dict):
+            return jsonify({"error": "Ожидается JSON-объект."}), 400
         if "party_id" in data:
             party = PARTIES.get(_owner(), _request_id(data["party_id"]))
             if party["revision"] != _revision(data) or party["draft"]:
@@ -1321,41 +1274,8 @@ def api_roll():
                            (data.get("state") or {}, data.get("messages") or []))
         if not isinstance(state, dict) or not isinstance(messages, list):
             raise ValueError("Не удалось прочитать состояние проверки.")
-        if is_free(state):
-            raise ValueError("В свободном режиме кубики не бросаются: исход решает рассказ.")
-        check = active_check(state, messages)
-        if check and check.get("kind") != "save":
-            restriction = control_restriction(state, "")
-            if restriction:
-                raise ValueError(restriction)
-        expression = data.get("expr") or (check["expr"] if check else "1d20")
-        if check and formula_key(expression) != formula_key(check["expr"]):
-            raise ValueError(f"Ожидается бросок {check['expr']}. Сначала разрешите проверку.")
-        roll = roll_dice(expression)
-        roll["check_id"] = check["id"] if check else None
-        if party:
-            roll.update(party_id=party["id"], revision=party["revision"])
-        result = roll_result(check, roll)
-        if check and check.get("actor_id") and check.get("kind") == "attack" and result.get("success") and not check.get("practice"):
-            attacker = next((record for record in state.get("world_entities", [])
-                             if isinstance(record, dict) and record.get("id") == check["actor_id"]), None)
-            if attacker:
-                roll["npc_attack_damage"] = roll_dice(profile(attacker)["dice"])["total"]
-                result = roll_result(check, roll)
-        if check and check.get("ammo"):
-            require_ammo(state, check["ammo"])
-        if check and check.get("ammo") and check.get("world_target_id") and result.get("success"):
-            target = next((entry for entry in state.get("world_entities", [])
-                           if isinstance(entry, dict) and entry.get("id") == check.get("world_target_id")), None)
-            if not target:
-                raise ValueError("Цель выстрела больше недоступна.")
-            resistances = profile(target)["resistances"]
-            damage = adjust_damage(roll_dice(check["ranged_dice"])["total"], check["ranged_element"], resistances)
-            if check.get("ranged_enchant_dice"):
-                damage += adjust_damage(roll_dice(check["ranged_enchant_dice"])["total"],
-                                        check.get("ranged_enchant_element") or "physical", resistances)
-            roll["ranged_damage"] = damage
-            result = roll_result(check, roll)
+        roll, result = resolve_roll(state, messages, expression=data.get("expr"),
+                                    party=party, roller=roll_dice)
         result["receipt"] = ROLL_SIGNER.dumps(roll)
         return jsonify(result)
     except ValueError as e:

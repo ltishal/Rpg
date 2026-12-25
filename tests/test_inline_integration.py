@@ -1931,7 +1931,7 @@ class InlineIntegrationTest(unittest.TestCase):
         with self.m.app.test_client() as http, patch.multiple(
             self.m, _check_presence=lambda *args, **kwargs: {'admitted': True},
             _schedule_summary=lambda *args, **kwargs: None,
-        ), patch.object(self.m.random, 'randint', side_effect=[14, 3]):
+        ), patch('engine.rolls.random.randint', side_effect=[14, 3]):
             http.set_cookie(self.m.OWNER_COOKIE, token)
             result = http.post('/api/roll', json={**self.data, 'expr': check['expr']}).get_json()
             self.assertEqual(result['npc_attack_damage'], 3)
