@@ -10,8 +10,10 @@ from engine.equipment import equipped, item_spec, require_ammo, consume_ammo, sh
 from engine.core import combat_ready, default_threat, entity_names, hostile, key, records, text, is_present, life_state
 from engine.world import encounter_position
 from engine.creature import bounded_int, migrate_legacy_peaceful, profile, safe_ability
-from engine.crime import record_civilian_kill
-from engine.rules import THREAT_PROFILE, VICTORY_XP
+from engine.rules import THREAT_PROFILE, VICTORY_XP as VICTORY_XP
+# 7.4.3: award_victory переехала в engine/victory.py (лист графа: её зовут и effects,
+# которые не могут импортировать combat). Реэкспорт оставлен для прежних импортов.
+from engine.victory import award_victory as award_victory
 PROFILES = THREAT_PROFILE
 
 # PROFILES и VICTORY_XP живут в engine/rules.py с 7.0.0: их читает и сводка хода.
@@ -533,17 +535,6 @@ def npc_turn(state, actor, enemy, guarding, enemy_guard, round_number, npc_coold
     stat = "int" if move["element"] != "physical" else "str"
     return strike(actor, state, move, enemy["attack"] + check_bonus(state, stat, actor["id"]),
                   hero_defense(state) + (2 if guarding else 0), {}, roller)
-
-
-def award_victory(state, target):
-    if target["hp"] == 0 and not target.get("combat_xp_paid"):
-        threat = target.get("threat")
-        xp = VICTORY_XP.get(threat if isinstance(threat, str) else "", VICTORY_XP["normal"])
-        state["xp"] = bounded_int(state.get("xp"), 0, 2_000_000_000, 0) + xp
-        target["combat_xp_paid"] = True
-        # Единая точка, где движок признаёт победу (и бой по /attack, и рассказ):
-        # если убит мирный — свидетели запоминают, репутация падает.
-        record_civilian_kill(state, target)
 
 
 def hero_ability(state, name):

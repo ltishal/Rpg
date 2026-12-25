@@ -7,6 +7,7 @@ import re
 from uuid import uuid4
 from engine.world import records, merge_entities, key, text, KINDS, life_state
 from engine.death import write_zero_state
+from engine.victory import award_victory
 
 STATS = {'str','dex','con','int','wis','cha'}
 CONTROLS = {'sleep','paralysis','hypnosis','fear','restrained','stun','silence','other'}
@@ -76,6 +77,17 @@ def change_pool(obj, resource, delta):
         # побеждённый — побеждённым.
         write_zero_state(obj)
     return after-before
+
+
+def _pay_victory(state, obj, before):
+    """Опыт за победу, когда урон эффектом обнулил живое существо.
+
+    Свободный режим: кубиков нет, мастер шлёт effect damage, и change_pool -> write_zero_state
+    обнуляет hp. Без этого вызова существо повержено, а xp прежний (alpha 7.4.3).
+    """
+    if (obj.get('kind') in ('npc','creature') and type(before) is int and before > 0
+            and obj.get('hp') == 0):
+        award_victory(state, obj)
 
 def active(state):
     return [e for e in state.get('active_effects',[]) if isinstance(e,dict) and isinstance(e.get('id'),str)] if isinstance(state.get('active_effects'),list) else []
@@ -279,7 +291,9 @@ def _apply(state, p, minute, evidence, blocked_hp):
     if typ in ('damage','heal'):
         need(ident not in blocked_hp,'HP уже рассчитано подписанным броском')
         amount=integer(p.get('amount'),1,300)
+        before=obj.get('hp')
         delta=change_pool(obj,'hp',amount if typ=='heal' else -amount)
+        if typ=='damage': _pay_victory(state,obj,before)
         return f'{label(obj)}: {delta:+} HP'
     if typ=='drain':
         resource=p.get('resource'); need(isinstance(resource,str) and resource in ('hp','mana'),'Неизвестный ресурс')
@@ -290,7 +304,9 @@ def _apply(state, p, minute, evidence, blocked_hp):
         source_value,_=pool(obj,resource); dest_value,dest_max=pool(dest,resource)
         amount=min(amount,source_value,dest_max-dest_value)
         if amount:
+            before=obj.get('hp')
             change_pool(obj,resource,-amount); change_pool(dest,resource,amount)
+            if resource=='hp': _pay_victory(state,obj,before)
         return f'{label(obj)} → {label(dest)}: {amount} {"HP" if resource=="hp" else "маны"}'
     if typ=='move':
         dest=target(state,p.get('destination')); need(dest.get('kind')=='location','Назначение должно быть локацией')
