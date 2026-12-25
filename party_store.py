@@ -126,6 +126,21 @@ class PartyStore:
             db.execute("BEGIN")
             return self._snapshot(db, self._party(db, owner, party_id))
 
+    def state_at(self, owner, party_id):
+        """Ревизия и состояние без истории — база для диффа на проводе.
+
+        Читает только две колонки: история ходов для сравнения не нужна.
+        """
+        with closing(self._connect()) as db:
+            db.execute("BEGIN")
+            row = db.execute("SELECT revision, state FROM party WHERE id=? AND owner=?",
+                             (party_id, owner)).fetchone()
+        if not row:
+            raise PartyMissing("Партия не найдена в этом профиле браузера.")
+        state = json.loads(row["state"])
+        state.pop("checkpoint", None)   # так же, как снимок отдаётся клиенту
+        return row["revision"], state
+
     def list(self, owner):
         with closing(self._connect()) as db:
             rows = db.execute("""SELECT id, state, revision, updated_at FROM party

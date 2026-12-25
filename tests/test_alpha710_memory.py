@@ -40,6 +40,11 @@ def prepare(q, s):
     return messages
 
 
+def prompt_text(messages):
+    """Все system-сообщения запроса: постоянный блок сверху плюс правила хода и лист в хвосте."""
+    return "\n".join(m["content"] for m in messages if m["role"] == "system")
+
+
 def test_two_hop_and_context():
     s = campaign()
     before = deepcopy(s)
@@ -106,7 +111,7 @@ def test_scene_and_agenda_recover_old_facts():
 @pytest.mark.parametrize("query", ["Атакую", "Спрашиваю цену", "Применяю заклинание",
                                    "Создаю меч", "Спрашиваю о покупке", "Жду", "Неизвестный ход"])
 def test_full_rules(query):
-    system = prepare(query, campaign())[0]["content"]
+    system = prompt_text(prepare(query, campaign()))
     for rule in (turns.PROTOCOL_PROMPT, turns.COMBAT_PROMPT, turns.CONSTRUCTOR_PROMPT,
                  turns.TRADE_PROMPT, turns.DEATH_PROMPT, turns.EFFECT_PROMPT):
         assert rule in system
@@ -121,12 +126,12 @@ def test_risk_blocks_shortcut(field):
 def test_quiet_budget_and_reversible_flags():
     s = campaign()
     short = prepare("Осматриваюсь", s)
-    assert QUIET_RULE in short[0]["content"]
-    assert turns.PROTOCOL_PROMPT in short[0]["content"]
+    assert QUIET_RULE in prompt_text(short)
+    assert turns.PROTOCOL_PROMPT in prompt_text(short)
     with patch.object(turns, "ADAPTIVE_RULES", False), patch.object(turns, "ASSOCIATIVE_MEMORY", False):
         full = prepare("Осматриваюсь", s)
-    assert len(short[0]["content"]) + 8000 < len(full[0]["content"])
-    assert QUIET_RULE not in full[0]["content"]
+    assert len(prompt_text(short)) + 8000 < len(prompt_text(full))
+    assert QUIET_RULE not in prompt_text(full)
 
 
 def test_sqlite_reload_transfer_and_revision(tmp_path):
@@ -156,10 +161,10 @@ def test_sqlite_reload_transfer_and_revision(tmp_path):
 def test_hostile_scene_and_injury_keep_full_rules():
     s = campaign()
     s["world_entities"][0]["status"] = "hostile"
-    assert turns.COMBAT_PROMPT in prepare("Осматриваюсь", s)[0]["content"]
+    assert turns.COMBAT_PROMPT in prompt_text(prepare("Осматриваюсь", s))
     s["world_entities"] = []
     s["hp"] -= 1
-    assert turns.DEATH_PROMPT in prepare("Осматриваюсь", s)[0]["content"]
+    assert turns.DEATH_PROMPT in prompt_text(prepare("Осматриваюсь", s))
 
 
 def test_indirect_contact_without_invented_knowledge():

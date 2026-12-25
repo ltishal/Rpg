@@ -88,12 +88,13 @@ class SheetPositionTest(unittest.TestCase):
     def test_sheet_comes_after_the_dialogue_not_before_it(self):
         messages = self.build()
         roles = [m["role"] for m in messages]
-        self.assertEqual(roles, ["system", "user", "assistant", "system", "user"])
+        # system в хвосте два: правила этого хода и лист состояния — оба после диалога.
+        self.assertEqual(roles, ["system", "user", "assistant", "system", "system", "user"])
 
     def test_sheet_is_placed_even_without_a_system_prompt(self):
         messages = self.build(messages=[{"role": "user", "content": "Осматриваю лес."}])
-        self.assertEqual([m["role"] for m in messages], ["system", "system", "user"])
-        self.assertTrue(messages[1]["content"].startswith(STATE_NOTE))
+        self.assertEqual([m["role"] for m in messages], ["system", "system", "system", "user"])
+        self.assertTrue(messages[-2]["content"].startswith(STATE_NOTE))
 
     def test_solo_path_without_party_keeps_the_same_order(self):
         messages = self.build(party=None, inline_state_enabled=False)
@@ -259,7 +260,9 @@ class MemoryOrderTest(unittest.TestCase):
     def test_sheet_survives_when_memory_is_folded(self):
         built = self.m._messages_with_memory(self.messages(), "sid-645")
         self.assertEqual(len(_sheet(built)), 1)
-        self.assertEqual([m["role"] for m in built], ["system", "user", "assistant", "system", "user"])
+        # Правила хода — вторым system-сообщением, лист — последним перед действием.
+        self.assertEqual([m["role"] for m in built],
+                         ["system", "system", "user", "assistant", "system", "user"])
 
     def test_setup_turn_keeps_the_sheet_before_the_action(self):
         state = _state()

@@ -1,0 +1,154 @@
+"""Alpha 7.4.13: стабильный префикс запроса — кеш провайдера не сбрасывается каждым ходом.
+
+Раньше первое system-сообщение менялось от хода к ходу: в него вклеивалось резюме прошлого
+(переписывается каждые несколько ходов), правила выбирались по режиму (full/talk/quest) и
+режимные добавки лежали там же. Провайдер кеширует только общий префикс, поэтому кеш
+срабатывал 18 раз из 266. Теперь в первом сообщении только то, что не зависит от хода, а
+резюме, правила режима и лист состояния идут в хвост. Окно истории двигается пачками.
+
+Здесь проверяется само свойство: первое сообщение одинаково у ходов в разных режимах и с
+разным резюме, а начало окна истории переживает добавление двух сообщений за ход.
+"""
+
+import importlib.util
+import os
+from copy import deepcopy
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from engine.combat import COMBAT_PROMPT
+from engine.context_policy import QUIET_RULE
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(scope="module")
+def game(tmp_path_factory):
+    spec = importlib.util.spec_from_file_location("rpg_prompt_cache_app", ROOT / "app.py")
+    mod = importlib.util.module_from_spec(spec)
+    with patch.dict(
+        os.environ,
+        {
+            "SAVES_DIR": str(tmp_path_factory.mktemp("cache")),
+            "OPENAI_BASE_URL": "http://invalid.invalid",
+            "OPENAI_API_KEY": "test",
+            "LLM_PROVIDER": "openai",
+            "ACCESS_CODES": "",
+            "YANDEX_API_KEY": "",
+        },
+    ):
+        spec.loader.exec_module(mod)
+    return mod
+
+
+def hero(game):
+    return {
+        **deepcopy(game.DEFAULT_STATE),
+        "name": "Лия",
+        "race": "человек",
+        "class": "воин",
+        "background": "Странница",
+        "character_setup_pending": False,
+        "hp": 14,
+        "max_hp": 14,
+        "world_minute": 540,
+    }
+
+
+def narration(game, state, action_text, history=None):
+    action = {"role": "user", "content": action_text}
+    diag = {}
+    messages, inline = game.prepare_narration(
+        list(history or []) + [action], state, action, None, None, setup_turn=False,
+        party={"id": "p"}, inline_state_enabled=True, token_diag=diag,
+    )
+    assert inline
+    return messages, diag["mode"]
+
+
+def tail_message(messages, prefix):
+    found = [m for m in messages
+             if m.get("role") == "system" and m["content"].startswith(prefix)]
+    assert len(found) == 1
+    return found[0]["content"]
+
+
+def test_system_block_is_identical_across_modes(game):
+    state = hero(game)
+    quiet, quiet_mode = narration(game, state, "Осматриваюсь")
+    fight, fight_mode = narration(game, state, "Атакую")
+    assert quiet_mode in ("talk", "observe")
+    assert fight_mode == "full"
+    assert quiet[0]["content"] == fight[0]["content"]
+    # Режимные правила и добавки — в хвосте, а не в постоянном блоке.
+    assert COMBAT_PROMPT not in quiet[0]["content"]
+    assert QUIET_RULE not in quiet[0]["content"]
+    assert QUIET_RULE in tail_message(quiet, game.RULES_NOTE)
+    assert COMBAT_PROMPT not in tail_message(quiet, game.RULES_NOTE)
+    assert COMBAT_PROMPT in tail_message(fight, game.RULES_NOTE)
+    assert QUIET_RULE not in tail_message(fight, game.RULES_NOTE)
+
+
+def test_summary_does_not_change_the_system_block(game):
+    state = hero(game)
+    messages, _ = narration(game, state, "Осматриваюсь")
+    plain = game._messages_with_memory(list(messages), "sid-cache")
+    with patch.object(game, "_summary_get",
+                      return_value={"text": "Игрок: иду → Мастер: ты идёшь.", "folded": 0}):
+        built = game._messages_with_memory(list(messages), "sid-cache")
+    assert built[0]["content"] == plain[0]["content"]
+    assert "[РЕЗЮМЕ ПРОШЛОГО]" not in built[0]["content"]
+    # Правила хода — сразу после постоянного блока, чтобы попадать в общий префикс.
+    assert built[1]["content"].startswith(game.RULES_NOTE)
+    # Хвост: резюме, лист состояния, действие игрока.
+    assert built[-1]["role"] == "user"
+    assert built[-2]["content"].startswith(game.STATE_NOTE)
+    assert built[-3]["content"].startswith("[РЕЗЮМЕ ПРОШЛОГО]")
+
+
+def test_history_window_start_holds_for_a_turn(game):
+    def dialogue(n):
+        return [{"role": "user" if i % 2 == 0 else "assistant",
+                 "content": f"сообщение {i} " + "х" * 180}
+                for i in range(n)]
+
+    full = dialogue(16)
+    first = game._recent_dialogue(dialogue(14))
+    second = game._recent_dialogue(full)
+    start = [m["content"] for m in full].index(first[0]["content"])
+    assert start % game.HISTORY_BATCH == 0
+    # Второй ход добавил два сообщения — начало окна осталось на месте.
+    assert start == 4
+    assert second[0]["content"] == first[0]["content"]
+    assert len(second) > len(first)
+    # Бюджет символов не превышен.
+    assert sum(len(m["content"]) for m in second) <= game.RECENT_HISTORY_CHARS
+
+def test_consecutive_turns_share_the_common_prefix(game):
+    """Два соседних хода в одном режиме: общий префикс включает постоянный блок, правила и
+    начало истории — ровно то, что провайдер отдаёт из кеша."""
+    state = hero(game)
+    base = [
+        {"role": "user", "content": "Иду."},
+        {"role": "assistant", "content": "Ты идёшь по тракту."},
+        {"role": "user", "content": "Смотрю на повозку."},
+        {"role": "assistant", "content": "Повозка стоит у обочины."},
+    ]
+    first, _ = narration(game, state, "Атакую", base)
+    second, _ = narration(game, state, "Атакую", base + [
+        {"role": "user", "content": "Атакую"},
+        {"role": "assistant", "content": "Ты бьёшь по щиту."},
+    ])
+    a = game._messages_with_memory(list(first), "sid-cache")
+    b = game._messages_with_memory(list(second), "sid-cache")
+    common = 0
+    for x, y in zip(a, b):
+        if x["role"] != y["role"] or x["content"] != y["content"]:
+            break
+        common += 1
+    assert a[0]["content"] == b[0]["content"]
+    assert a[1]["content"] == b[1]["content"] and a[1]["content"].startswith(game.RULES_NOTE)
+    # Общий префикс захватывает и начало окна истории, а не только два system-сообщения.
+    assert common >= 2 + len(base)

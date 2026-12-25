@@ -57,6 +57,10 @@ from time import perf_counter
 
 ASSOCIATIVE_MEMORY = os.getenv("ASSOCIATIVE_MEMORY", "1") != "0"
 ADAPTIVE_RULES = os.getenv("ADAPTIVE_RULES", "1") != "0"
+# Заголовок отдельного system-сообщения с правилами хода. app._messages_with_memory узнаёт
+# его по этому префиксу и ставит сразу после постоянного блока: пока режим не меняется,
+# этот кусок — общий префикс соседних ходов, и провайдер отдаёт его из кеша.
+RULES_NOTE = "ПРАВИЛА ЭТОГО ХОДА.\n"
 
 SYSTEM_PROMPT = """
 Ты — ИИ-мастер текстовой RPG в жанре тёмного фэнтези, D&D и LitRPG. Веди связное приключение на естественном русском. Управляй миром, NPC и последствиями. Решения, мысли и реплики героя оставляй игроку.
@@ -615,27 +619,35 @@ def prepare_narration(messages, game_state, action, check, result, *,
     # сразу после системного промпта: дальше шёл собственный прошлый рассказ мастера, и модель
     # продолжала числа из него, даже если движок их не принял. Теперь актуальные числа — то,
     # что мастер читает непосредственно перед ответом.
+    # Правила режима и добавки хода меняются от хода к ходу, поэтому — отдельным
+    # system-сообщением, а не в постоянном блоке: первое сообщение остаётся байт-в-байт
+    # одинаковым, и провайдер отдаёт его из кеша (см. engine.token_policy).
+    tail_rules = ""
+    if inline_enabled:
+        tail_rules += token_policy.instructions(STATE_EXTRACT_PROMPT, mode)
+        if mode in ("observe", "talk", "quest") or (mode == "legacy" and ADAPTIVE_RULES and quiet_turn(query, state_context)):
+            tail_rules += QUIET_RULE
+        else:
+            tail_rules += (EFFECT_PROMPT + COMBAT_PROMPT + DEATH_PROMPT + CHOICE_PROMPT
+                           + TRADE_PROMPT + CONSTRUCTOR_PROMPT)
+    if ASSOCIATIVE_MEMORY and not setup_turn and any(
+            state_context.get(k) for k in ("facts", "journal", "world_entities")):
+        tail_rules += MEMORY_RULE
     messages = messages[:-1] + [{
         "role": "system",
         "content": (state_note + json.dumps(projected, ensure_ascii=False, separators=(",", ": ") if mode != "legacy" else None) + length_note),
     }] + messages[-1:]
+    if tail_rules:
+        # Правила хода — отдельным system-сообщением: app._messages_with_memory ставит его
+        # сразу после постоянного блока, чтобы оно попадало в общий префикс соседних ходов.
+        messages = messages[:-2] + [{"role": "system", "content": RULES_NOTE + tail_rules}] + messages[-2:]
     messages[0]["content"] += (NPC_CONTINUITY_PROMPT + story_prompt(game_state.get("story_mode"))
                                    + content_prompt(game_state.get("content_mode")))
     if inline_enabled:
-        # Keep a stable common prefix across modes for prompt-cache reuse.
-        rules = token_policy.instructions(STATE_EXTRACT_PROMPT, mode)
-        framing = rules + WORLD_PROMPT if mode == "legacy" else WORLD_PROMPT + rules
-        messages[0]["content"] += "\n\n" + PROTOCOL_PROMPT + framing
-        if mode in ("observe", "talk", "quest") or (mode == "legacy" and ADAPTIVE_RULES and quiet_turn(query, state_context)):
-            messages[0]["content"] += QUIET_RULE
-        else:
-            messages[0]["content"] += (EFFECT_PROMPT + COMBAT_PROMPT + DEATH_PROMPT + CHOICE_PROMPT
-                                       + TRADE_PROMPT + CONSTRUCTOR_PROMPT)
+        # Одинаково для всех режимов: только то, что не зависит от хода.
+        messages[0]["content"] += "\n\n" + PROTOCOL_PROMPT + WORLD_PROMPT
     else:
         messages[0]["content"] += "\nУчитывай active_effects; тики рассчитывает сервер. Используй npc_rule_effect как окончательный результат урона существу, если он указан."
-    if ASSOCIATIVE_MEMORY and not setup_turn and any(
-            state_context.get(k) for k in ("facts", "journal", "world_entities")):
-        messages[0]["content"] += MEMORY_RULE
     return messages, inline_enabled
 
 

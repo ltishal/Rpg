@@ -941,6 +941,7 @@ async function startCharacterGame(character, world, scene) {
   }
   messages = [];
   historyBase = null;
+  stateBase = null;
   partyRef = null;
   partyMemory = null;
   state = {...EMPTY_STATE, name: '', ...character, character_setup_pending: true};
@@ -1480,20 +1481,37 @@ function partyPayload() {
 
 // Only a server-confirmed base may be extended. Never trust a restored local cache.
 let historyBase = null;
+let stateBase = null;
+// Патч состояния ложится только на ту ревизию, с которой он срезан.
+function applyStatePatch(baseState, patch, removed) {
+  const next = {...baseState};
+  for (const key of removed) delete next[key];
+  return Object.assign(next, patch);
+}
 async function commitSnapshot(turnId) {
   const base = partyPayload();
   const prior = messages;
   const count = historyBase?.messages === prior && historyBase.id === base.party_id &&
     historyBase.revision === base.revision ? prior.length : undefined;
-  const result = await partyRequest('/api/state', {...base, request_id:turnId, history_count:count});
+  const stateCount = stateBase?.state === state && stateBase.id === base.party_id &&
+    stateBase.revision === base.revision ? base.revision : undefined;
+  const result = await partyRequest('/api/state', {...base, request_id:turnId,
+    history_count:count, state_base:stateCount});
   if (result.id === base.party_id && Array.isArray(result.messages)) return result;
   if (count !== undefined && prior === messages && prior.length === count &&
       partyRef?.id === base.party_id && partyRef.revision === base.revision &&
       result.id === base.party_id && result.history_base === base.revision &&
       result.revision === base.revision + 1 && result.history_count === count &&
-      result.state && Array.isArray(result.appended) && result.appended.length === 2 &&
+      Array.isArray(result.appended) && result.appended.length === 2 &&
       result.appended[0]?.role === 'user' && result.appended[1]?.role === 'assistant') {
-    return {...result, messages: prior.concat(result.appended)};
+    const nextState = result.state || (stateCount !== undefined && state === stateBase.state &&
+      stateBase.id === base.party_id && stateBase.revision === base.revision &&
+      partyRef.id === base.party_id && partyRef.revision === base.revision &&
+      result.state_base === base.revision && result.state_patch &&
+      typeof result.state_patch === 'object' && !Array.isArray(result.state_patch) &&
+      Array.isArray(result.state_removed)
+        ? applyStatePatch(state, result.state_patch, result.state_removed) : null);
+    if (nextState) return {...result, state: nextState, messages: prior.concat(result.appended)};
   }
   // Recover from a partial response without replaying the action or calling the model.
   return partyRequest('/api/parties/' + base.party_id);
@@ -1505,6 +1523,7 @@ function useParty(snapshot, keepLocalDraft = false) {
   messages = snapshot.messages;
   historyBase = {...partyRef, messages};
   state = snapshot.state;
+  stateBase = {...partyRef, state};
   partyMemory = snapshot.memory || null;
   if (snapshot.draft) {
     const draft = snapshot.draft;

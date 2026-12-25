@@ -102,7 +102,9 @@ def test_prompts_leave_player_text_and_prior_dialogue_unchanged():
         token_diag=diag,
     )
     assert on and diag["mode"] == "talk"
-    assert messages[-1] == action and messages[-3] == prior and hero == original
+    # Правила хода и лист состояния стоят в хвосте после прошлой реплики, но её не меняют.
+    assert messages[-1] == action and prior in messages and hero == original
+    assert messages.index(prior) < len(messages) - 1
 
 
 def test_repeated_memory_retains_count_and_nonconsecutive_events():

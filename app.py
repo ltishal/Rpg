@@ -4,6 +4,7 @@
 Локально:  python app.py
 Railway:   gunicorn app:app -w 1 --threads 8 --timeout 300 --bind 0.0.0.0:$PORT
 """
+import gzip
 import os
 import re
 import unicodedata
@@ -50,7 +51,7 @@ from engine.state import (
     apply_state, message_event_id,
 )
 from engine.turns import (
-    TURN_COMPLETE, NarrationOptions, UnsignedRoll, _engine_command, commit_party_turn,
+    RULES_NOTE, TURN_COMPLETE, NarrationOptions, UnsignedRoll, _engine_command, commit_party_turn,
     refuse_if_closed,
     narration_budget, prepare_narration, stage_narration, stream_narration, with_combat_header,
 )
@@ -63,7 +64,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.4.10"
+APP_REVISION = "world-alpha7.4.13"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -90,6 +91,10 @@ def _load_env():
 _ENV_FILE = _load_env()
 
 app = Flask(__name__)
+# Кириллица в JSON не должна раздуваться до \uXXXX: одна буква — 6 байт вместо 2.
+# jsonify по умолчанию экранирует всё не-ASCII; форма JSON при этом та же.
+if hasattr(app, "json"):
+    app.json.ensure_ascii = False
 if hasattr(app,"config"):
     app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
 
@@ -528,6 +533,30 @@ def _no_index(response):
     return response
 
 
+@app.after_request
+def _gzip_json(response):
+    """Сжимать JSON-ответы (в том числе /api/state): состояние на проводе в разы тяжелее.
+
+    Только application/json: потоковые ответы (text/event-stream) не трогаем, мелкие
+    запросы (ошибки, health) не сжимаем — заголовок весит больше выигрыша.
+    """
+    if (response.mimetype != "application/json" or response.is_streamed
+            or response.direct_passthrough
+            or response.headers.get("Content-Encoding")):
+        return response
+    if "gzip" not in request.headers.get("Accept-Encoding", "").lower():
+        return response
+    if response.status_code < 200 or response.status_code in (204, 304):
+        return response
+    data = response.get_data()
+    if len(data) < 1024:
+        return response
+    response.set_data(gzip.compress(data, 6))
+    response.headers["Content-Encoding"] = "gzip"
+    response.headers.add("Vary", "Accept-Encoding")
+    return response
+
+
 @app.route("/robots.txt")
 def robots_txt():
     return Response("User-agent: *\nDisallow: /\n", mimetype="text/plain")
@@ -557,6 +586,9 @@ KEEP_RECENT = 6
 SUMMARY_BATCH_MESSAGES = 4
 SUMMARY_MAX_BATCH_MESSAGES = 32
 RECENT_HISTORY_CHARS = max(800, int(os.getenv("RECENT_HISTORY_CHARS", "2400")))
+# Окно истории сдвигается только на границе пачки: иначе первый элемент хвоста меняется
+# каждый ход и общий префикс запроса с прошлым ходом обрывается — история не попадает в кеш.
+HISTORY_BATCH = 4
 SUMMARY_INPUT_CHARS = max(600, int(os.getenv("SUMMARY_INPUT_CHARS", "1800")))
 SUMMARY_MAX_TOKENS = max(128, int(os.getenv("SUMMARY_MAX_TOKENS", "400")))
 SUMMARY_MAX_SESSIONS = int(os.getenv("SUMMARY_MAX_SESSIONS", "128"))
@@ -599,33 +631,52 @@ def _dialogue_messages(messages):
     return dialogue
 
 
-def _recent_dialogue(dialogue):
-    """Приоритет у непрерывного хвоста: действие, последняя проверка и ответ."""
+def _recent_dialogue(dialogue, floor=0):
+    """Приоритет у непрерывного хвоста: действие, последняя проверка и ответ.
+
+    Начало окна — всегда на границе HISTORY_BATCH (считая от начала всего диалога, floor
+    задаёт то, что уже свёрнуто в резюме). Тогда при добавлении двух сообщений за ход
+    начало окна не двигается, и префикс запроса переживает ход — провайдер отдаёт историю
+    из кеша. Без выравнивания окно сдвигается каждый ход и кеш истории недостижим.
+    """
     remaining = RECENT_HISTORY_CHARS
-    tail = []
-    for message in reversed(dialogue):
-        content = message.get("content", "")
+    start = len(dialogue)
+    for index in range(len(dialogue) - 1, floor - 1, -1):
+        content = dialogue[index].get("content", "")
         if len(content) > remaining:
-            if len(tail) < 3 and remaining >= 160:
-                head = remaining // 2
-                end = remaining - head - len(" […] ")
-                tail.append({**message, "content": content[:head] + " […] " + content[-end:]})
             break
-        tail.append(message)
         remaining -= len(content)
-    return list(reversed(tail))
+        start = index
+    if start == len(dialogue):
+        # Новейшее сообщение не влезло целиком — режем его, как и раньше.
+        if not dialogue or RECENT_HISTORY_CHARS < 160:
+            return []
+        content = dialogue[-1].get("content", "")
+        head = RECENT_HISTORY_CHARS // 2
+        end = RECENT_HISTORY_CHARS - head - len(" […] ")
+        return [{**dialogue[-1], "content": content[:head] + " […] " + content[-end:]}]
+    start += (-start) % HISTORY_BATCH
+    if start >= len(dialogue):
+        return dialogue[-1:]
+    return dialogue[start:]
 
 
-def _with_state_note(tail, state_notes):
+def _with_state_note(tail, state_notes, memory=None):
     """Лист состояния — последним перед действием игрока.
 
     Тот же порядок, что и в engine.turns.prepare_narration: мастер читает актуальные
     числа непосредственно перед ответом, а не в системном блоке наверху.
+    Резюме прошлого (memory) — отдельным system-сообщением прямо перед листом: в системном
+    блоке наверху оно менялось бы каждые несколько ходов и сбрасывало кеш префикса.
     """
-    if not state_notes:
+    notes = []
+    if memory:
+        notes.append({"role": "system", "content": memory})
+    if state_notes:
+        notes.append({"role": "system", "content": "\n\n".join(state_notes)})
+    if not notes:
         return tail
-    note = {"role": "system", "content": "\n\n".join(state_notes)}
-    return tail[:-1] + [note] + tail[-1:] if tail else [note]
+    return tail[:-1] + notes + tail[-1:] if tail else notes
 
 
 def _messages_with_memory(messages, session_id, *, character_setup=False, party_id=None):
@@ -634,21 +685,32 @@ def _messages_with_memory(messages, session_id, *, character_setup=False, party_
     parts = [message["content"] for message in messages
              if message.get("role") == "system"
              and not message["content"].startswith(
-                 ("[РЕЗЮМЕ ПРОШЛОГО]", STATE_NOTE, STATE_NOTE_SETUP))]
+                 ("[РЕЗЮМЕ ПРОШЛОГО]", STATE_NOTE, STATE_NOTE_SETUP, RULES_NOTE))]
+    # Резюме прошлого раньше приклеивалось к системному блоку и менялось каждые несколько
+    # ходов — вместе с ним провайдер терял кеш всего префикса. Теперь оно в хвосте, перед
+    # листом состояния: постоянное начало сообщений остаётся байт-в-байт одинаковым.
+    memory = None
     if summary["text"]:
         from engine.token_policy import memory_text
-        parts.append(f"[РЕЗЮМЕ ПРОШЛОГО]\n{memory_text(summary['text'])}")
+        memory = f"[РЕЗЮМЕ ПРОШЛОГО]\n{memory_text(summary['text'])}"
     # Лист состояния не растворяется в системном блоке: он остаётся последним сообщением
     # перед действием игрока — см. _with_state_note.
     state_notes = [message["content"] for message in messages
                    if message.get("role") == "system"
                    and message["content"].startswith((STATE_NOTE, STATE_NOTE_SETUP))]
+    # Правила хода приходят из prepare_narration отдельным сообщением с префиксом RULES_NOTE.
+    # Они стоят сразу после постоянного блока: пока режим не меняется, этот кусок вместе с
+    # постоянным блоком — общий префикс соседних ходов, и провайдер отдаёт его из кеша.
+    rules_notes = [message["content"] for message in messages
+                   if message.get("role") == "system"
+                   and message["content"].startswith(RULES_NOTE)]
     system = [{"role": "system", "content": "\n\n".join(parts)}] if parts else []
+    system += [{"role": "system", "content": "\n\n".join(rules_notes)}] if rules_notes else []
     if character_setup:
-        return system + _with_state_note(dialogue[-1:], state_notes)
+        return system + _with_state_note(dialogue[-1:], state_notes, memory)
     # Даже для старого сохранения без резюме ближайшая проверка остаётся целиком.
-    tail = _recent_dialogue(dialogue[max(0, min(summary["folded"], len(dialogue) - 3)):])
-    return system + _with_state_note(tail, state_notes)
+    tail = _recent_dialogue(dialogue, floor=max(0, min(summary["folded"], len(dialogue) - 3)))
+    return system + _with_state_note(tail, state_notes, memory)
 
 
 def _store_summary(party_id, session_id, text, folded):
@@ -1421,15 +1483,40 @@ def _commit_party_turn(data):
     party_id = _request_id(data["party_id"])
     request_id = _request_id(data.get("request_id"))
     revision = _revision(data)
+    # Состояние базовой ревизии до коммита: по нему считается state_patch.
+    # Ревизия сменилась между чтением и коммитом — коммит сам вернёт 409, или патча не будет.
+    base_state = None
+    try:
+        base_revision, base = PARTIES.state_at(owner, party_id)
+        if base_revision == revision:
+            base_state = base
+    except (PartyMissing, sqlite3.Error):
+        base_state = None
     saved = commit_party_turn(
         PARTIES, owner, party_id, revision, request_id,
         inline_state_enabled=INLINE_STATE_ENABLED and not ENGINE_BRIEF, extract_state=extract_state,
         schedule_summary=_schedule_summary, logger=app.logger,
     )
-    return _snapshot_response(_turn_payload(saved, revision, data.get("history_count")))
+    return _snapshot_response(_turn_payload(saved, revision, data.get("history_count"),
+                                            base_state=base_state, state_base=data.get("state_base")))
 
 
-def _turn_payload(saved, revision, count):
+def _json_text(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _state_patch(before, after):
+    """Верхний уровень состояния: изменившиеся поля и исчезнувшие ключи.
+
+    Сравнение по JSON-тексту, а не по ==: в Python True == 1, и смена флага на число прошла бы мимо патча.
+    """
+    patch = {key: value for key, value in after.items()
+             if key not in before or _json_text(before[key]) != _json_text(value)}
+    removed = [key for key in before if key not in after]
+    return patch, removed
+
+
+def _turn_payload(saved, revision, count, *, base_state=None, state_base=None):
     """Only the wire format varies. All persisted and model data stays authoritative."""
     history = saved.get("messages")
     if (type(count) is int and count >= 0 and isinstance(history, list)
@@ -1437,6 +1524,11 @@ def _turn_payload(saved, revision, count):
             and not saved.get("draft")):
         result = {k: v for k, v in saved.items() if k != "messages"}
         result.update(history_base=revision, history_count=count, appended=history[-2:])
+        # Клиент подтвердил, что держит состояние базовой ревизии — отдаём только разницу.
+        if (type(state_base) is int and state_base == revision and isinstance(base_state, dict)
+                and isinstance(result.get("state"), dict)):
+            patch, removed = _state_patch(base_state, result.pop("state"))
+            result.update(state_base=revision, state_patch=patch, state_removed=removed)
         return result
     return saved
 
