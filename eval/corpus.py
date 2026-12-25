@@ -40,6 +40,16 @@ def base_state():
     return state
 
 
+# Боевые сценарии (Alpha 7.4.9): одно существо рядом с героем на Тракте.
+# Без него корпус проверял только мирную память: правила 7.4.0–7.4.8 (карточка врага с
+# actor_id, урон эффектом, очередь enemy_pending) не измерялись ни разу.
+GOBLIN = {"id": "g1", "name": "Гоблин", "kind": "creature", "location": "Тракт",
+          "status": "hostile", "threat": "normal", "threat_source": "master",
+          "life_state": "alive", "hp": 8, "max_hp": 8}
+COMBAT = {"world_entities": [deepcopy(GOBLIN)]}
+FREE_COMBAT = {"world_entities": [deepcopy(GOBLIN)], "story_mode": "free"}
+
+
 SCENARIOS = [
     Scenario(
         "damage", "урон герою",
@@ -97,6 +107,57 @@ SCENARIOS = [
         {"quests.#": 1},
     ),
     Scenario(
+        "enemy_attack_card", "карточка атаки врага",
+        "Гоблин замахивается дубиной.",
+        "Гоблин с визгом замахивается дубиной и бьёт тебя: `/roll 1d20+2`.",
+        {"pending_check": {"kind": "attack", "title": "Атака гоблина", "target": "Руна",
+                           "actor_id": "g1", "ability": "str"}},
+        {"pending_check.expr": "1d20+3", "pending_check.actor_id": "g1",
+         "pending_check.announced_expr": "1d20+2"},
+        overrides=COMBAT,
+        note="7.4.7: мастер написал 1d20+2, сервер ставит 1d20 + profile(гоблина).attack = 1d20+3",
+    ),
+    Scenario(
+        "effect_damage_creature", "урон существу эффектом",
+        "Бросаю огненный шар в гоблина.",
+        "Огненный шар врезается в гоблина. Гоблин теряет 5 здоровья и отшатывается.",
+        {"effects": [{"type": "damage", "target": "g1", "amount": 5, "name": "Огненный шар",
+                      "evidence": "Гоблин теряет 5 здоровья"}]},
+        {"world_entities.0.hp": 3, "enemy_pending": ["g1"]},
+        overrides=COMBAT,
+        note="7.4.3/7.4.6: урон эффектом доходит до существа, а ход врага остаётся в очереди",
+    ),
+    Scenario(
+        "free_mode_enemy_answer", "свободный режим: враг отвечает в том же ответе",
+        "Бью гоблина мечом.",
+        "Клинок входит в плечо гоблина — он теряет 5 здоровья. Гоблин отвечает ударом дубины — ты теряешь 4 HP.",
+        {"effects": [{"type": "damage", "target": "g1", "amount": 5, "name": "Удар мечом",
+                      "evidence": "он теряет 5 здоровья"}],
+         "hp_delta": -4, "hp_event": "ты теряешь 4 HP"},
+        {"hp": 8, "enemy_pending": [], "world_entities.0.hp": 3},
+        overrides=FREE_COMBAT,
+        note="7.4.6: враг ударил в ответ — очередь пуста, а не висит",
+    ),
+    Scenario(
+        "free_mode_enemy_forgot", "свободный режим: ход врага не отыгран",
+        "Бью гоблина мечом.",
+        "Клинок входит в плечо гоблина — он теряет 5 здоровья. Гоблин шатается, но молчит.",
+        {"effects": [{"type": "damage", "target": "g1", "amount": 5, "name": "Удар мечом",
+                      "evidence": "он теряет 5 здоровья"}]},
+        {"hp": 12, "enemy_pending": ["g1"], "world_entities.0.hp": 3},
+        overrides=FREE_COMBAT,
+        note="7.4.6: герой сходил, враг не ответил — он в enemy_pending",
+    ),
+    Scenario(
+        "pass_enemy_answers", "пас в бою: враг бьёт в ответ",
+        "жду атаки",
+        "Ты замираешь в стойке, держа меч перед собой. Гоблин скалится и бьёт дубиной — ты теряешь 4 HP.",
+        {"hp_delta": -4, "hp_event": "ты теряешь 4 HP"},
+        {"hp": 8, "enemy_pending": []},
+        overrides=FREE_COMBAT,
+        note="7.4.1: пас — действие героя; если враг ударил, очередь закрыта",
+    ),
+    Scenario(
         "noop", "ничего не изменилось",
         "Стою и слушаю тишину.",
         "Ветер шуршит камышом. Ты стоишь неподвижно, и ничего не происходит.",
@@ -115,7 +176,11 @@ def scenario_state(scenario):
 
 
 def get_path(state, path):
-    """Resolve 'scene.location' or 'notes.#' (length of a list) against a state dict."""
+    """Resolve 'scene.location', 'world_entities.0.hp' or 'notes.#' (list length).
+
+    A numeric part indexes a list: a combat turn has to say the creature's HP actually
+    moved, not just that the list differs from before. '#' stays the length of the list.
+    """
     if path.endswith(".#"):
         value = state
         for part in path[:-2].split("."):
@@ -123,7 +188,12 @@ def get_path(state, path):
         return len(value) if isinstance(value, list) else None
     value = state
     for part in path.split("."):
-        value = value.get(part) if isinstance(value, dict) else None
+        if isinstance(value, dict):
+            value = value.get(part)
+        elif isinstance(value, list) and part.isdigit():
+            value = value[int(part)] if int(part) < len(value) else None
+        else:
+            return None
     return value
 
 

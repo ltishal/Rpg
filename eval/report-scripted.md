@@ -8,8 +8,8 @@
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 8/8 | 8/8 | 0 | 1 | 0 | 0 | 0 | 0 | 8 |
-| inline | 8 | 8/8 | 8/8 | 0 | 1 | 0 | 0 | 0 | 0 | 8 |
+| extract | 13 | 13/13 | 13/13 | 0 | 1 | 0 | 0 | 0 | 0 | 13 |
+| inline | 13 | 13/13 | 13/13 | 0 | 1 | 0 | 0 | 0 | 0 | 13 |
 
 ## По ходам
 
@@ -29,6 +29,16 @@
 | skill | inline | да | да | — | 1 | stop |  |
 | quest | extract | да | да | — | 1 | stop |  |
 | quest | inline | да | да | — | 1 | stop |  |
+| enemy_attack_card | extract | да | да | — | 1 | stop |  |
+| enemy_attack_card | inline | да | да | — | 1 | stop |  |
+| effect_damage_creature | extract | да | да | — | 1 | stop |  |
+| effect_damage_creature | inline | да | да | — | 1 | stop |  |
+| free_mode_enemy_answer | extract | да | да | — | 1 | stop |  |
+| free_mode_enemy_answer | inline | да | да | — | 1 | stop |  |
+| free_mode_enemy_forgot | extract | да | да | — | 1 | stop |  |
+| free_mode_enemy_forgot | inline | да | да | — | 1 | stop |  |
+| pass_enemy_answers | extract | да | да | — | 1 | stop |  |
+| pass_enemy_answers | inline | да | да | — | 1 | stop |  |
 | noop | extract | да | да | — | 1 | stop |  |
 | noop | inline | да | да | — | 1 | stop |  |
 
@@ -42,8 +52,8 @@ JSON в ```json-обёртке (extract-путь это терпит)
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 8/8 | 8/8 | 0 | 1 | 0 | 0 | 0 | 0 | 8 |
-| inline | 8 | 8/8 | 8/8 | 0 | 1 | 0 | 0 | 0 | 0 | 8 |
+| extract | 13 | 13/13 | 13/13 | 0 | 1 | 0 | 0 | 0 | 0 | 13 |
+| inline | 13 | 13/13 | 13/13 | 0 | 1 | 0 | 0 | 0 | 0 | 13 |
 
 ## По ходам
 
@@ -63,6 +73,16 @@ JSON в ```json-обёртке (extract-путь это терпит)
 | skill | inline | да | да | — | 1 | stop |  |
 | quest | extract | да | да | — | 1 | stop |  |
 | quest | inline | да | да | — | 1 | stop |  |
+| enemy_attack_card | extract | да | да | — | 1 | stop |  |
+| enemy_attack_card | inline | да | да | — | 1 | stop |  |
+| effect_damage_creature | extract | да | да | — | 1 | stop |  |
+| effect_damage_creature | inline | да | да | — | 1 | stop |  |
+| free_mode_enemy_answer | extract | да | да | — | 1 | stop |  |
+| free_mode_enemy_answer | inline | да | да | — | 1 | stop |  |
+| free_mode_enemy_forgot | extract | да | да | — | 1 | stop |  |
+| free_mode_enemy_forgot | inline | да | да | — | 1 | stop |  |
+| pass_enemy_answers | extract | да | да | — | 1 | stop |  |
+| pass_enemy_answers | inline | да | да | — | 1 | stop |  |
 | noop | extract | да | да | — | 1 | stop |  |
 | noop | inline | да | да | — | 1 | stop |  |
 
@@ -76,8 +96,8 @@ JSON с пояснением перед ним (extract-путь это терп
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 8/8 | 8/8 | 0 | 1 | 0 | 0 | 0 | 0 | 8 |
-| inline | 8 | 8/8 | 8/8 | 0 | 1 | 0 | 0 | 0 | 0 | 8 |
+| extract | 13 | 13/13 | 13/13 | 0 | 1 | 0 | 0 | 0 | 0 | 13 |
+| inline | 13 | 13/13 | 13/13 | 0 | 1 | 0 | 0 | 0 | 0 | 13 |
 
 ## По ходам
 
@@ -97,6 +117,16 @@ JSON с пояснением перед ним (extract-путь это терп
 | skill | inline | да | да | — | 1 | stop |  |
 | quest | extract | да | да | — | 1 | stop |  |
 | quest | inline | да | да | — | 1 | stop |  |
+| enemy_attack_card | extract | да | да | — | 1 | stop |  |
+| enemy_attack_card | inline | да | да | — | 1 | stop |  |
+| effect_damage_creature | extract | да | да | — | 1 | stop |  |
+| effect_damage_creature | inline | да | да | — | 1 | stop |  |
+| free_mode_enemy_answer | extract | да | да | — | 1 | stop |  |
+| free_mode_enemy_answer | inline | да | да | — | 1 | stop |  |
+| free_mode_enemy_forgot | extract | да | да | — | 1 | stop |  |
+| free_mode_enemy_forgot | inline | да | да | — | 1 | stop |  |
+| pass_enemy_answers | extract | да | да | — | 1 | stop |  |
+| pass_enemy_answers | inline | да | да | — | 1 | stop |  |
 | noop | extract | да | да | — | 1 | stop |  |
 | noop | inline | да | да | — | 1 | stop |  |
 
@@ -110,9 +140,9 @@ JSON с пояснением перед ним (extract-путь это терп
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 6/8 | 5/8 | 1 | 1 | 1 | 3 | 0 | 0 | 10 |
-| inline | 8 | 6/8 | 5/8 | 1 | 1 | 1 | 3 | 2 | 0 | 12 (вкл. 4 от фолбэков) |
-|  |  |  |  |  |  |  |  |  |  | выброшено полей: 4, элементов: 0, починено повтором: 0 |
+| extract | 13 | 9/13 | 6/13 | 3 | 1 | 1 | 7 | 0 | 0 | 17 |
+| inline | 13 | 9/13 | 6/13 | 3 | 1 | 1 | 7 | 4 | 0 | 21 (вкл. 8 от фолбэков) |
+|  |  |  |  |  |  |  |  |  |  | выброшено полей: 8, элементов: 0, починено повтором: 0 |
 
 ## По ходам
 
@@ -132,6 +162,16 @@ JSON с пояснением перед ним (extract-путь это терп
 | skill | inline | да | да | — | 1 | stop |  |
 | quest | extract | да | да | — | 1 | stop |  |
 | quest | inline | да | да | — | 1 | stop |  |
+| enemy_attack_card | extract | да | да | — | 1 | stop |  |
+| enemy_attack_card | inline | да | да | — | 1 | stop |  |
+| effect_damage_creature | extract | да | нет | — | 1 | stop |  |
+| effect_damage_creature | inline | да | нет | — | 1 | stop |  |
+| free_mode_enemy_answer | extract | нет | нет | — | 2 | stop,stop | ValueError: типы: hp_delta: ожидался целое число, получено str |
+| free_mode_enemy_answer | inline | нет | нет | — | 3 | stop,stop,stop | выброшено: hp_delta: ожидался целое число, получено str; число неверного типа —  |
+| free_mode_enemy_forgot | extract | да | нет | — | 1 | stop |  |
+| free_mode_enemy_forgot | inline | да | нет | — | 1 | stop |  |
+| pass_enemy_answers | extract | нет | нет | — | 2 | stop,stop | ValueError: типы: hp_delta: ожидался целое число, получено str |
+| pass_enemy_answers | inline | нет | нет | — | 3 | stop,stop,stop | выброшено: hp_delta: ожидался целое число, получено str; число неверного типа —  |
 | noop | extract | да | да | — | 1 | stop |  |
 | noop | inline | да | да | — | 1 | stop |  |
 
@@ -145,8 +185,8 @@ JSON с пояснением перед ним (extract-путь это терп
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 8/8 | 8/8 | 0 | 0 | 8 | 0 | 0 | 0 | 8 |
-| inline | 8 | 8/8 | 8/8 | 0 | 0 | 8 | 0 | 0 | 0 | 8 |
+| extract | 13 | 13/13 | 13/13 | 0 | 0 | 13 | 0 | 0 | 0 | 13 |
+| inline | 13 | 13/13 | 13/13 | 0 | 0 | 13 | 0 | 0 | 0 | 13 |
 
 ## По ходам
 
@@ -166,6 +206,16 @@ JSON с пояснением перед ним (extract-путь это терп
 | skill | inline | да | да | — | 1 | stop |  |
 | quest | extract | да | да | — | 1 | stop |  |
 | quest | inline | да | да | — | 1 | stop |  |
+| enemy_attack_card | extract | да | да | — | 1 | stop |  |
+| enemy_attack_card | inline | да | да | — | 1 | stop |  |
+| effect_damage_creature | extract | да | да | — | 1 | stop |  |
+| effect_damage_creature | inline | да | да | — | 1 | stop |  |
+| free_mode_enemy_answer | extract | да | да | — | 1 | stop |  |
+| free_mode_enemy_answer | inline | да | да | — | 1 | stop |  |
+| free_mode_enemy_forgot | extract | да | да | — | 1 | stop |  |
+| free_mode_enemy_forgot | inline | да | да | — | 1 | stop |  |
+| pass_enemy_answers | extract | да | да | — | 1 | stop |  |
+| pass_enemy_answers | inline | да | да | — | 1 | stop |  |
 | noop | extract | да | да | — | 1 | stop |  |
 | noop | inline | да | да | — | 1 | stop |  |
 
@@ -179,9 +229,9 @@ JSON с пояснением перед ним (extract-путь это терп
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 8/8 | 8/8 | 0 | 1 | 0 | 0 | 0 | 0 | 8 |
-| inline | 8 | 8/8 | 8/8 | 0 | 1 | 0 | 0 | 0 | 0 | 8 |
-|  |  |  |  |  |  |  |  |  |  | выброшено полей: 8, элементов: 0, починено повтором: 0 |
+| extract | 13 | 13/13 | 13/13 | 0 | 1 | 0 | 0 | 0 | 0 | 13 |
+| inline | 13 | 13/13 | 13/13 | 0 | 1 | 0 | 0 | 0 | 0 | 13 |
+|  |  |  |  |  |  |  |  |  |  | выброшено полей: 13, элементов: 0, починено повтором: 0 |
 
 ## По ходам
 
@@ -201,6 +251,16 @@ JSON с пояснением перед ним (extract-путь это терп
 | skill | inline | да | да | — | 1 | stop | выброшено: bogus_key: неизвестное поле |
 | quest | extract | да | да | — | 1 | stop |  |
 | quest | inline | да | да | — | 1 | stop | выброшено: bogus_key: неизвестное поле |
+| enemy_attack_card | extract | да | да | — | 1 | stop |  |
+| enemy_attack_card | inline | да | да | — | 1 | stop | выброшено: bogus_key: неизвестное поле |
+| effect_damage_creature | extract | да | да | — | 1 | stop |  |
+| effect_damage_creature | inline | да | да | — | 1 | stop | выброшено: bogus_key: неизвестное поле |
+| free_mode_enemy_answer | extract | да | да | — | 1 | stop |  |
+| free_mode_enemy_answer | inline | да | да | — | 1 | stop | выброшено: bogus_key: неизвестное поле |
+| free_mode_enemy_forgot | extract | да | да | — | 1 | stop |  |
+| free_mode_enemy_forgot | inline | да | да | — | 1 | stop | выброшено: bogus_key: неизвестное поле |
+| pass_enemy_answers | extract | да | да | — | 1 | stop |  |
+| pass_enemy_answers | inline | да | да | — | 1 | stop | выброшено: bogus_key: неизвестное поле |
 | noop | extract | да | да | — | 1 | stop |  |
 | noop | inline | да | да | — | 1 | stop | выброшено: bogus_key: неизвестное поле |
 
@@ -214,9 +274,9 @@ JSON с пояснением перед ним (extract-путь это терп
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 8/8 | 1/8 | 0 | 8 | 0 | 7 | 0 | 0 | 8 |
-| inline | 8 | 8/8 | 1/8 | 0 | 8 | 0 | 7 | 0 | 0 | 8 |
-|  |  |  |  |  |  |  |  |  |  | выброшено полей: 16, элементов: 0, починено повтором: 0 |
+| extract | 13 | 13/13 | 1/13 | 0 | 13 | 0 | 12 | 0 | 0 | 13 |
+| inline | 13 | 13/13 | 1/13 | 0 | 13 | 0 | 12 | 0 | 0 | 13 |
+|  |  |  |  |  |  |  |  |  |  | выброшено полей: 26, элементов: 0, починено повтором: 0 |
 
 ## По ходам
 
@@ -236,6 +296,16 @@ JSON с пояснением перед ним (extract-путь это терп
 | skill | inline | да | нет | — | 1 | stop | выброшено: mana: неизвестное поле; mood: неизвестное поле |
 | quest | extract | да | нет | — | 1 | stop |  |
 | quest | inline | да | нет | — | 1 | stop | выброшено: mana: неизвестное поле; mood: неизвестное поле |
+| enemy_attack_card | extract | да | нет | — | 1 | stop |  |
+| enemy_attack_card | inline | да | нет | — | 1 | stop | выброшено: mana: неизвестное поле; mood: неизвестное поле |
+| effect_damage_creature | extract | да | нет | — | 1 | stop |  |
+| effect_damage_creature | inline | да | нет | — | 1 | stop | выброшено: mana: неизвестное поле; mood: неизвестное поле |
+| free_mode_enemy_answer | extract | да | нет | — | 1 | stop |  |
+| free_mode_enemy_answer | inline | да | нет | — | 1 | stop | выброшено: mana: неизвестное поле; mood: неизвестное поле |
+| free_mode_enemy_forgot | extract | да | нет | — | 1 | stop |  |
+| free_mode_enemy_forgot | inline | да | нет | — | 1 | stop | выброшено: mana: неизвестное поле; mood: неизвестное поле |
+| pass_enemy_answers | extract | да | нет | — | 1 | stop |  |
+| pass_enemy_answers | inline | да | нет | — | 1 | stop | выброшено: mana: неизвестное поле; mood: неизвестное поле |
 | noop | extract | да | да | — | 1 | stop |  |
 | noop | inline | да | да | — | 1 | stop | выброшено: mana: неизвестное поле; mood: неизвестное поле |
 
@@ -249,8 +319,8 @@ JSON с пояснением перед ним (extract-путь это терп
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 8/8 | 8/8 | 0 | 0 | 1 | 0 | 0 | 0 | 8 |
-| inline | 8 | 8/8 | 8/8 | 0 | 0 | 1 | 0 | 0 | 0 | 8 |
+| extract | 13 | 13/13 | 13/13 | 0 | 0 | 1 | 0 | 0 | 0 | 13 |
+| inline | 13 | 13/13 | 13/13 | 0 | 0 | 1 | 0 | 0 | 0 | 13 |
 
 ## По ходам
 
@@ -270,6 +340,16 @@ JSON с пояснением перед ним (extract-путь это терп
 | skill | inline | да | да | — | 1 | stop |  |
 | quest | extract | да | да | — | 1 | stop |  |
 | quest | inline | да | да | — | 1 | stop |  |
+| enemy_attack_card | extract | да | да | — | 1 | stop |  |
+| enemy_attack_card | inline | да | да | — | 1 | stop |  |
+| effect_damage_creature | extract | да | да | — | 1 | stop |  |
+| effect_damage_creature | inline | да | да | — | 1 | stop |  |
+| free_mode_enemy_answer | extract | да | да | — | 1 | stop |  |
+| free_mode_enemy_answer | inline | да | да | — | 1 | stop |  |
+| free_mode_enemy_forgot | extract | да | да | — | 1 | stop |  |
+| free_mode_enemy_forgot | inline | да | да | — | 1 | stop |  |
+| pass_enemy_answers | extract | да | да | — | 1 | stop |  |
+| pass_enemy_answers | inline | да | да | — | 1 | stop |  |
 | noop | extract | да | да | — | 1 | stop |  |
 | noop | inline | да | да | — | 1 | stop |  |
 
@@ -283,8 +363,8 @@ JSON с пояснением перед ним (extract-путь это терп
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 0/8 | 0/8 | 0 | 0 | 0 | 8 | 0 | 0 | 16 |
-| inline | 8 | 0/8 | 0/8 | 0 | 0 | 0 | 8 | 8 | 0 | 24 (вкл. 16 от фолбэков) |
+| extract | 13 | 0/13 | 0/13 | 0 | 0 | 0 | 13 | 0 | 0 | 26 |
+| inline | 13 | 0/13 | 0/13 | 0 | 0 | 0 | 13 | 13 | 0 | 39 (вкл. 26 от фолбэков) |
 
 ## По ходам
 
@@ -304,6 +384,16 @@ JSON с пояснением перед ним (extract-путь это терп
 | skill | inline | нет | нет | — | 3 | length,length,length | блок есть, но отклонён: обрыв по лимиту |
 | quest | extract | нет | нет | — | 2 | length,length | ValueError: обрезано по лимиту |
 | quest | inline | нет | нет | — | 3 | length,length,length | блок есть, но отклонён: обрыв по лимиту |
+| enemy_attack_card | extract | нет | нет | — | 2 | length,length | ValueError: обрезано по лимиту |
+| enemy_attack_card | inline | нет | нет | — | 3 | length,length,length | блок есть, но отклонён: обрыв по лимиту |
+| effect_damage_creature | extract | нет | нет | — | 2 | length,length | ValueError: обрезано по лимиту |
+| effect_damage_creature | inline | нет | нет | — | 3 | length,length,length | блок есть, но отклонён: обрыв по лимиту |
+| free_mode_enemy_answer | extract | нет | нет | — | 2 | length,length | ValueError: обрезано по лимиту |
+| free_mode_enemy_answer | inline | нет | нет | — | 3 | length,length,length | блок есть, но отклонён: обрыв по лимиту |
+| free_mode_enemy_forgot | extract | нет | нет | — | 2 | length,length | ValueError: обрезано по лимиту |
+| free_mode_enemy_forgot | inline | нет | нет | — | 3 | length,length,length | блок есть, но отклонён: обрыв по лимиту |
+| pass_enemy_answers | extract | нет | нет | — | 2 | length,length | ValueError: обрезано по лимиту |
+| pass_enemy_answers | inline | нет | нет | — | 3 | length,length,length | блок есть, но отклонён: обрыв по лимиту |
 | noop | extract | нет | нет | — | 2 | length,length | ValueError: обрезано по лимиту |
 | noop | inline | нет | нет | — | 3 | length,length,length | блок есть, но отклонён: обрыв по лимиту |
 
@@ -317,8 +407,8 @@ JSON с пояснением перед ним (extract-путь это терп
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 8/8 | 8/8 | 0 | 1 | 0 | 0 | 0 | 0 | 16 |
-| inline | 8 | 0/8 | 8/8 | 0 | 0 | 0 | 0 | 8 | 8 | 24 (вкл. 16 от фолбэков) |
+| extract | 13 | 13/13 | 13/13 | 0 | 1 | 0 | 0 | 0 | 0 | 26 |
+| inline | 13 | 0/13 | 13/13 | 0 | 0 | 0 | 0 | 13 | 13 | 39 (вкл. 26 от фолбэков) |
 
 ## По ходам
 
@@ -338,6 +428,16 @@ JSON с пояснением перед ним (extract-путь это терп
 | skill | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
 | quest | extract | да | да | — | 2 | length,stop | ValueError: обрезано по лимиту |
 | quest | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
+| enemy_attack_card | extract | да | да | — | 2 | length,stop | ValueError: обрезано по лимиту |
+| enemy_attack_card | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
+| effect_damage_creature | extract | да | да | — | 2 | length,stop | ValueError: обрезано по лимиту |
+| effect_damage_creature | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
+| free_mode_enemy_answer | extract | да | да | — | 2 | length,stop | ValueError: обрезано по лимиту |
+| free_mode_enemy_answer | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
+| free_mode_enemy_forgot | extract | да | да | — | 2 | length,stop | ValueError: обрезано по лимиту |
+| free_mode_enemy_forgot | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
+| pass_enemy_answers | extract | да | да | — | 2 | length,stop | ValueError: обрезано по лимиту |
+| pass_enemy_answers | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
 | noop | extract | да | да | — | 2 | length,stop | ValueError: обрезано по лимиту |
 | noop | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
 
@@ -351,8 +451,8 @@ JSON с пояснением перед ним (extract-путь это терп
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 8/8 | 8/8 | 0 | 1 | 0 | 0 | 0 | 0 | 8 |
-| inline | 8 | 0/8 | 8/8 | 0 | 0 | 0 | 0 | 8 | 8 | 16 (вкл. 16 от фолбэков) |
+| extract | 13 | 13/13 | 13/13 | 0 | 1 | 0 | 0 | 0 | 0 | 13 |
+| inline | 13 | 0/13 | 13/13 | 0 | 0 | 0 | 0 | 13 | 13 | 26 (вкл. 26 от фолбэков) |
 
 ## По ходам
 
@@ -372,6 +472,16 @@ JSON с пояснением перед ним (extract-путь это терп
 | skill | inline | нет | да | — | 2 | stop,stop | блок [[STATE_DELTA]] отсутствует |
 | quest | extract | да | да | — | 1 | stop |  |
 | quest | inline | нет | да | — | 2 | stop,stop | блок [[STATE_DELTA]] отсутствует |
+| enemy_attack_card | extract | да | да | — | 1 | stop |  |
+| enemy_attack_card | inline | нет | да | — | 2 | stop,stop | блок [[STATE_DELTA]] отсутствует |
+| effect_damage_creature | extract | да | да | — | 1 | stop |  |
+| effect_damage_creature | inline | нет | да | — | 2 | stop,stop | блок [[STATE_DELTA]] отсутствует |
+| free_mode_enemy_answer | extract | да | да | — | 1 | stop |  |
+| free_mode_enemy_answer | inline | нет | да | — | 2 | stop,stop | блок [[STATE_DELTA]] отсутствует |
+| free_mode_enemy_forgot | extract | да | да | — | 1 | stop |  |
+| free_mode_enemy_forgot | inline | нет | да | — | 2 | stop,stop | блок [[STATE_DELTA]] отсутствует |
+| pass_enemy_answers | extract | да | да | — | 1 | stop |  |
+| pass_enemy_answers | inline | нет | да | — | 2 | stop,stop | блок [[STATE_DELTA]] отсутствует |
 | noop | extract | да | да | — | 1 | stop |  |
 | noop | inline | нет | да | — | 2 | stop,stop | блок [[STATE_DELTA]] отсутствует |
 
@@ -385,10 +495,10 @@ JSON с пояснением перед ним (extract-путь это терп
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 8/8 | 8/8 | 0 | 0 | 0 | 0 | 0 | 0 | 16 |
-|  |  |  |  |  |  |  |  |  |  | выброшено полей: 0, элементов: 24, починено повтором: 0 |
-| inline | 8 | 8/8 | 8/8 | 0 | 0 | 0 | 0 | 0 | 0 | 16 |
-|  |  |  |  |  |  |  |  |  |  | выброшено полей: 0, элементов: 24, починено повтором: 0 |
+| extract | 13 | 13/13 | 13/13 | 0 | 0 | 0 | 0 | 0 | 0 | 26 |
+|  |  |  |  |  |  |  |  |  |  | выброшено полей: 0, элементов: 39, починено повтором: 0 |
+| inline | 13 | 13/13 | 13/13 | 0 | 0 | 0 | 0 | 0 | 0 | 26 |
+|  |  |  |  |  |  |  |  |  |  | выброшено полей: 0, элементов: 39, починено повтором: 0 |
 
 ## По ходам
 
@@ -408,6 +518,16 @@ JSON с пояснением перед ним (extract-путь это терп
 | skill | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
 | quest | extract | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
 | quest | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| enemy_attack_card | extract | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| enemy_attack_card | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| effect_damage_creature | extract | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| effect_damage_creature | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| free_mode_enemy_answer | extract | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| free_mode_enemy_answer | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| free_mode_enemy_forgot | extract | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| free_mode_enemy_forgot | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| pass_enemy_answers | extract | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| pass_enemy_answers | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
 | noop | extract | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
 | noop | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
 
@@ -421,8 +541,8 @@ JSON с пояснением перед ним (extract-путь это терп
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 8/8 | 8/8 | 0 | 1 | 0 | 0 | 0 | 0 | 16 |
-| inline | 8 | 0/8 | 8/8 | 0 | 0 | 0 | 0 | 8 | 8 | 24 (вкл. 16 от фолбэков) |
+| extract | 13 | 13/13 | 13/13 | 0 | 1 | 0 | 0 | 0 | 0 | 26 |
+| inline | 13 | 0/13 | 13/13 | 0 | 0 | 0 | 0 | 13 | 13 | 39 (вкл. 26 от фолбэков) |
 
 ## По ходам
 
@@ -442,6 +562,16 @@ JSON с пояснением перед ним (extract-путь это терп
 | skill | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
 | quest | extract | да | да | — | 2 | length,stop | ValueError: обрезано по лимиту |
 | quest | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
+| enemy_attack_card | extract | да | да | — | 2 | length,stop | ValueError: обрезано по лимиту |
+| enemy_attack_card | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
+| effect_damage_creature | extract | да | да | — | 2 | length,stop | ValueError: обрезано по лимиту |
+| effect_damage_creature | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
+| free_mode_enemy_answer | extract | да | да | — | 2 | length,stop | ValueError: обрезано по лимиту |
+| free_mode_enemy_answer | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
+| free_mode_enemy_forgot | extract | да | да | — | 2 | length,stop | ValueError: обрезано по лимиту |
+| free_mode_enemy_forgot | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
+| pass_enemy_answers | extract | да | да | — | 2 | length,stop | ValueError: обрезано по лимиту |
+| pass_enemy_answers | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
 | noop | extract | да | да | — | 2 | length,stop | ValueError: обрезано по лимиту |
 | noop | inline | нет | да | — | 3 | length,length,stop | блок есть, но отклонён: обрыв по лимиту |
 
@@ -455,9 +585,9 @@ JSON с пояснением перед ним (extract-путь это терп
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 8/8 | 7/8 | 1 | 1 | 1 | 1 | 0 | 0 | 10 |
-| inline | 8 | 6/8 | 7/8 | 1 | 1 | 1 | 1 | 2 | 2 | 12 (вкл. 4 от фолбэков) |
-|  |  |  |  |  |  |  |  |  |  | выброшено полей: 4, элементов: 0, починено повтором: 0 |
+| extract | 13 | 13/13 | 10/13 | 3 | 1 | 1 | 3 | 0 | 0 | 17 |
+| inline | 13 | 9/13 | 10/13 | 3 | 1 | 1 | 3 | 4 | 4 | 21 (вкл. 8 от фолбэков) |
+|  |  |  |  |  |  |  |  |  |  | выброшено полей: 8, элементов: 0, починено повтором: 0 |
 
 ## По ходам
 
@@ -477,6 +607,16 @@ JSON с пояснением перед ним (extract-путь это терп
 | skill | inline | да | да | — | 1 | stop |  |
 | quest | extract | да | да | — | 1 | stop |  |
 | quest | inline | да | да | — | 1 | stop |  |
+| enemy_attack_card | extract | да | да | — | 1 | stop |  |
+| enemy_attack_card | inline | да | да | — | 1 | stop |  |
+| effect_damage_creature | extract | да | нет | — | 1 | stop |  |
+| effect_damage_creature | inline | да | нет | — | 1 | stop |  |
+| free_mode_enemy_answer | extract | да | да | — | 2 | stop,stop | ValueError: типы: hp_delta: ожидался целое число, получено str |
+| free_mode_enemy_answer | inline | нет | да | — | 3 | stop,stop,stop | выброшено: hp_delta: ожидался целое число, получено str; число неверного типа —  |
+| free_mode_enemy_forgot | extract | да | нет | — | 1 | stop |  |
+| free_mode_enemy_forgot | inline | да | нет | — | 1 | stop |  |
+| pass_enemy_answers | extract | да | да | — | 2 | stop,stop | ValueError: типы: hp_delta: ожидался целое число, получено str |
+| pass_enemy_answers | inline | нет | да | — | 3 | stop,stop,stop | выброшено: hp_delta: ожидался целое число, получено str; число неверного типа —  |
 | noop | extract | да | да | — | 1 | stop |  |
 | noop | inline | да | да | — | 1 | stop |  |
 
@@ -490,10 +630,10 @@ JSON с пояснением перед ним (extract-путь это терп
 
 | путь | ходов | протокол ок | состояние применилось | «мёртвая» дельта | нечего применять | принято без эффекта | провал | fallback | из них восстановилось | вызовов модели |
 |---|---|---|---|---|---|---|---|---|---|---|
-| extract | 8 | 8/8 | 8/8 | 0 | 0 | 0 | 0 | 0 | 0 | 16 |
-|  |  |  |  |  |  |  |  |  |  | выброшено полей: 0, элементов: 24, починено повтором: 16 |
-| inline | 8 | 8/8 | 8/8 | 0 | 0 | 0 | 0 | 0 | 0 | 16 |
-|  |  |  |  |  |  |  |  |  |  | выброшено полей: 0, элементов: 24, починено повтором: 16 |
+| extract | 13 | 13/13 | 13/13 | 0 | 0 | 0 | 0 | 0 | 0 | 26 |
+|  |  |  |  |  |  |  |  |  |  | выброшено полей: 0, элементов: 39, починено повтором: 26 |
+| inline | 13 | 13/13 | 13/13 | 0 | 0 | 0 | 0 | 0 | 0 | 26 |
+|  |  |  |  |  |  |  |  |  |  | выброшено полей: 0, элементов: 39, починено повтором: 26 |
 
 ## По ходам
 
@@ -513,5 +653,15 @@ JSON с пояснением перед ним (extract-путь это терп
 | skill | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
 | quest | extract | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
 | quest | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| enemy_attack_card | extract | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| enemy_attack_card | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| effect_damage_creature | extract | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| effect_damage_creature | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| free_mode_enemy_answer | extract | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| free_mode_enemy_answer | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| free_mode_enemy_forgot | extract | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| free_mode_enemy_forgot | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| pass_enemy_answers | extract | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
+| pass_enemy_answers | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
 | noop | extract | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
 | noop | inline | да | да | — | 2 | stop,stop | элементы: facts[1]: нет subject; facts[2]: нет id; facts[3]: не объект |
