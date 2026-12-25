@@ -361,6 +361,51 @@ def enemy_turn_line(state):
     return f"Ход врага не отыгран: {names} ещё {verb} в этом раунде."
 
 
+def resolve_missed_enemy_turns(state, pending, acted=(), *, roller=None):
+    """Ход врага, который мастер не отыграл до нового действия героя: движок бьёт сам.
+
+    Очередь enemy_pending (7.4.6) — обещание, что каждый живой враг бойца действует в свой ход.
+    Если мастер этого не сделал, а герой уже сделал следующий шаг, долг закрывает движок тем же
+    броском, что и /attack: d20 + profile(entity)["attack"] против Защиты героя (с укрытием),
+    натуральная 1 — промах, натуральная 20 — попадание, иначе total >= Защиты; урон —
+    profile(entity)["dice"]. Возвращает строки для effect_log; state["hp"] меняется здесь же.
+    """
+    if not isinstance(pending, list) or not pending:
+        return []
+    roller = roller or randint
+    acted = set(acted or ())
+    live = {entity["id"]: entity for entity in fight_enemies(state)}
+    lines = []
+    for ident in dict.fromkeys(pending):
+        entity = live.get(ident) if isinstance(ident, str) else None
+        if entity is None or ident in acted:
+            continue
+        name = text(entity.get("name"), 120) or "Противник"
+        combat = profile(entity)
+        die = roller(1, 20)
+        total_attack = die + combat["attack"]
+        defense = hero_defense(state) + hero_cover(state)
+        hit = die == 20 or (die != 1 and total_attack >= defense)
+        roll_text = f"{die}{combat['attack']:+} = {total_attack} против Защиты {defense}"
+        if not hit:
+            lines.append(f"Пропущенный ход врага: «{name}» бьёт — {roll_text}, промах.")
+            continue
+        hp = state.get("hp")
+        if type(hp) is not int or hp <= 0:
+            # Герой уже лежит: удары по лежачему — отдельное правило (death.damage_while_down).
+            continue
+        damage = total(combat["dice"], roller)
+        after = max(0, hp - damage)
+        state["hp"] = after
+        hero = text(state.get("name"), 120) or "Герой"
+        damage_log.record(state, target="hero", name=hero, hp_before=hp, hp_after=after,
+                          source=f"атака: {name}", minute=state.get("world_minute"), actor=name)
+        lines.append(f"Пропущенный ход врага: «{name}» бьёт — {roll_text}, попадание. "
+                     f"Урон: {combat['dice']} = {damage}. «{hero}» теряет {hp - after} HP "
+                     f"и остаётся с {after}/{state.get('max_hp')} HP.")
+    return lines
+
+
 def scene_threat_line(state):
     """Короткая строка о враждебных рядом: кто, сколько HP, что действовали в свой ход."""
     rows = hostiles_in_scene(state)

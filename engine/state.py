@@ -27,7 +27,7 @@ from engine.combat import (
     bind_ranged_weapon, bounded_int,
     combat_context, enemy_turn_line, enemy_turn_update, fight_enemies,
     hero_cover, hero_defense, narrated_attacker, narrated_ranged_check, narrated_weapon,
-    narrative_combat, pass_mentioned, profile,
+    narrative_combat, pass_mentioned, profile, resolve_missed_enemy_turns,
     safe_ability, situation_modifier,
 )
 from engine.constructor import (
@@ -1063,6 +1063,12 @@ def _note_enemy_turn(merged, current, result, proposed, action):
     follow_up = isinstance(proposed, dict) and proposed.get("actor_id") not in roster
     hero_check = result is not None and resolved_actor not in roster
     hero_acted = bool(pass_mentioned(action)) or hurt or (hero_check and not follow_up)
+    if hero_acted:
+        # 7.4.8: враг, который после прошлого хода героя остался в очереди (мастер его ход не
+        # отыграл), получает свой удар сам — тем же броском, что и /attack. Долг закрывается
+        # до нового действия героя, а не копится.
+        merged["effect_log"].extend(resolve_missed_enemy_turns(
+            merged, current.get("enemy_pending"), acted))
     merged["enemy_pending"] = enemy_turn_update(merged, hero_acted=hero_acted, enemies_acted=acted)
     if line := enemy_turn_line(merged):
         merged["effect_log"].append(line)
