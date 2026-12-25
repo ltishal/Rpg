@@ -731,6 +731,13 @@ def _resolve_combat_and_world(current, new_state, campaign_scene, world_patches,
                 attacker["location"] = campaign_scene.get("location") or attacker.get("location")
                 next_check["actor_id"] = attacker["id"]
                 next_check["practice"] = practice
+                # 7.4.7: бонус атаки врага — из его профиля, а не из прозы мастера. Тот же
+                # источник, что у /attack (profile(entity)["attack"]), поэтому один и тот же
+                # гоблин бьёт одинаково, как бы мастер ни написал формулу. Объявленная
+                # формула остаётся в announced_expr: по ней карточка вычищает команду из прозы.
+                next_check["announced_expr"] = next_check["expr"]
+                next_check["expr"] = f"1d20{profile(attacker)['attack']:+d}"
+
     else:
         # Сложность попадания по существу берётся из его Защиты, а не из числа в прозе.
         # Иначе один и тот же гоблин получает 13 на одном ходу и 15 на следующем.
