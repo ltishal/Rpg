@@ -64,7 +64,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.4.16"
+APP_REVISION = "world-alpha7.4.17"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -672,53 +672,87 @@ def _prefix_probe(messages, key, *, folded, start, mode=None, setup=False):
     return line
 
 
-# ── Что провайдер на самом деле кладёт в кеш (Alpha 7.4.16) ─────────────────
-# Зонд [prefix] показал: наш запрос стабилен, окно не движется, история в общий префикс
-# входит — а провайдер всё равно отдаёт из кеша ровно системный блок. Маршрут отвечает,
-# кто виноват: провайдер кеширует только ведущий system, или ему мешают системные
-# заметки в хвосте (резюме и лист). Три сценария, по два коротких запроса каждый
-# (ответ — один токен): «история» — обычный диалог после system; «заметки-в-хвосте» —
-# как в игре; «заметки-как-user» — то же, но заметки с ролью user.
+# ── Что провайдер на самом деле кладёт в кеш (Alpha 7.4.17) ─────────────────
+# Первый прогон (7.4.16) показал: провайдер кеширует префикс целиком, если запрос простой
+# (один system, без потока). А в игре из кеша приходит ровно системный блок, хотя зонд
+# [prefix] видит, что история байт-в-байт та же. Значит, дело в форме запроса. Шесть
+# сценариев, у каждого свой system (метка в начале — чтобы сценарии не делили кеш):
+#   «история»          — обычное продолжение диалога: контроль, что кеш вообще работает;
+#   «без-заметок»      — форма игры (ответ, реплика, действие), но без резюме и листа;
+#   «как-в-игре»       — форма игры целиком: резюме и лист — system-сообщения перед действием;
+#   «заметки-как-user» — то же, но заметки с ролью user;
+#   «как-в-игре-стрим» — то же, что «как-в-игре», но потоком и с боевыми параметрами
+#                        рассказа (temperature, штрафы, reasoning_effort), как шлёт /api/chat;
+#   «два-system»       — два ведущих system размером как в игре (промпт + правила, ~33 тыс.
+#                        символов), без заметок.
+# В каждом сценарии два запроса: «прогрев» (ход N) и «замер» (ход N+1 — тот же префикс,
+# затем ответ, реплика и новые заметки). Ответ — один токен.
 _CACHE_TEST_LINE = "Строка %d: стабильный текст для проверки кеша префикса. "
 
 
-def _cache_test_block(lines):
-    return "".join(_CACHE_TEST_LINE % index for index in range(lines))
+def _cache_test_block(lines, start=0):
+    return "".join(_CACHE_TEST_LINE % (start + index) for index in range(lines))
+
+
+def _cache_test_message(role, text):
+    return {"role": role, "content": text}
 
 
 def _cache_test_scenarios():
-    system = _cache_test_block(70)
-    pad = _cache_test_block(30)
-    u1 = "Иду вперёд по коридору. " + pad
-    a1 = "Коридор уходит в темноту. " + pad
-    u2 = "Осматриваю стены. " + pad
-    a2 = "На стенах — старые фрески. " + pad
-    u3, u4 = "Прислушиваюсь.", "Слышен шум воды."
-    memory = "[РЕЗЮМЕ ПРОШЛОГО]\n" + _cache_test_block(30)
-    state1 = "[ЛИСТ ПЕРЕД ХОДОМ ИГРОКА]\n" + _cache_test_block(30) + " HP 14/14"
-    state2 = "[ЛИСТ ПЕРЕД ХОДОМ ИГРОКА]\n" + _cache_test_block(30) + " HP 12/14"
+    pad = _cache_test_block(12, 500)
 
-    def message(role, text):
-        return {"role": role, "content": text}
+    def dialogue():
+        return [
+            _cache_test_message("user", "Иду вперёд по коридору. " + pad),
+            _cache_test_message("assistant", "Коридор уходит в темноту. " + pad),
+            _cache_test_message("user", "Осматриваю стены. " + pad),
+            _cache_test_message("assistant", "На стенах — старые фрески. " + pad),
+            _cache_test_message("user", "Прислушиваюсь к тишине. " + pad),
+        ]
 
-    return [
-        ("история",
-         [message("system", system), message("user", u1), message("assistant", a1), message("user", u2)],
-         [message("system", system), message("user", u1), message("assistant", a1), message("user", u2),
-          message("assistant", a2), message("user", u3)]),
-        ("заметки-в-хвосте",
-         [message("system", system), message("user", u1), message("assistant", a1), message("user", u2),
-          message("system", memory), message("system", state1), message("user", u3)],
-         [message("system", system), message("user", u1), message("assistant", a1), message("user", u2),
-          message("assistant", a2), message("user", u3), message("system", memory), message("system", state2),
-          message("user", u4)]),
-        ("заметки-как-user",
-         [message("system", system), message("user", u1), message("assistant", a1), message("user", u2),
-          message("user", memory), message("user", state1), message("user", u3)],
-         [message("system", system), message("user", u1), message("assistant", a1), message("user", u2),
-          message("assistant", a2), message("user", u3), message("user", memory), message("user", state2),
-          message("user", u4)]),
+    def build(nonce, notes_role):
+        system = f"[{nonce}] Ты мастер настольной игры. " + _cache_test_block(70)
+        action = _cache_test_message("user", "Открываю дверь.")
+        reply = _cache_test_message("assistant", "Дверь со скрипом поддаётся.")
+        action2 = _cache_test_message("user", "Захожу внутрь.")
+        # HP меняется в первой же строке листа: если провайдер склеивает system-блоки
+        # наверху запроса, общий префикс оборвётся сразу после заголовка листа.
+        memory = _cache_test_message(notes_role, "[РЕЗЮМЕ ПРОШЛОГО]\n" + _cache_test_block(20, 900))
+        state1 = _cache_test_message(notes_role, "[ЛИСТ ПЕРЕД ХОДОМ ИГРОКА]\nHP 14/14\n" + _cache_test_block(20, 950))
+        state2 = _cache_test_message(notes_role, "[ЛИСТ ПЕРЕД ХОДОМ ИГРОКА]\nHP 12/14\n" + _cache_test_block(20, 950))
+        base = [_cache_test_message("system", system)] + dialogue()
+        return base, action, reply, action2, memory, state1, state2
+
+    scenarios = []
+    base, action, reply, action2, _, _, _ = build("история", "system")
+    scenarios.append({"имя": "история", "прогрев": base, "замер": base + [action, reply]})
+
+    base, action, reply, action2, _, _, _ = build("без-заметок", "system")
+    scenarios.append({"имя": "без-заметок",
+                      "прогрев": base + [action],
+                      "замер": base + [action, reply, action2]})
+
+    for name, notes_role, stream in (("как-в-игре", "system", False),
+                                     ("заметки-как-user", "user", False),
+                                     ("как-в-игре-стрим", "system", True)):
+        base, action, reply, action2, memory, state1, state2 = build(name, notes_role)
+        scenarios.append({"имя": name, "стрим": stream,
+                          "прогрев": base + [memory, state1, action],
+                          "замер": base + [action, reply, memory, state2, action2]})
+
+    # Два ведущих system, как в игре (промпт + правила), и размер как в игре.
+    systems = [
+        _cache_test_message("system", "[два-system] Ты мастер настольной игры. " + _cache_test_block(200)),
+        _cache_test_message("system", "ПРАВИЛА ЭТОГО ХОДА.\n" + _cache_test_block(380, 5000)),
     ]
+    action = _cache_test_message("user", "Открываю дверь.")
+    reply = _cache_test_message("assistant", "Дверь со скрипом поддаётся.")
+    action2 = _cache_test_message("user", "Захожу внутрь.")
+    base = systems + dialogue()
+    scenarios.append({"имя": "два-system",
+                      "прогрев": base + [action],
+                      "замер": base + [action, reply, action2]})
+    return scenarios
 
 
 def _admin_gate():
@@ -745,35 +779,68 @@ def _cached_from_usage(usage):
     return getattr(details, "cached_tokens", None)
 
 
+def _cache_test_call(messages, *, stream=False):
+    """Один короткий запрос к модели; для потока — как в рассказе (/api/chat)."""
+    if stream:
+        options = _narration_options(messages, 1, True, CHAT_REASONING_EFFORT)
+        chunks = client.chat.completions.create(**options)
+        usage = None
+        for chunk in chunks:
+            usage = getattr(chunk, "usage", None) or usage
+    else:
+        response = client.chat.completions.create(
+            model=MODEL, messages=messages, max_tokens=1, temperature=0)
+        usage = getattr(response, "usage", None)
+    return {"вход": getattr(usage, "prompt_tokens", None),
+            "из_кеша": _cached_from_usage(usage)}
+
+
+def _leading_system_chars(messages):
+    total = 0
+    for message in messages:
+        if message.get("role") != "system":
+            break
+        total += len(message["content"])
+    return total
+
+
 @app.route("/admin/cache-test")
 def admin_cache_test():
     headers, refusal = _admin_gate()
     if refusal is not None:
         return refusal
     scenarios = {}
-    for name, warm, measured in _cache_test_scenarios():
-        entry = {}
-        for label, messages in (("прогрев", warm), ("замер", measured)):
+    for scenario in _cache_test_scenarios():
+        name = scenario["имя"]
+        stream = scenario.get("стрим", False)
+        entry = {"стрим": stream}
+        for label in ("прогрев", "замер"):
             try:
-                response = client.chat.completions.create(
-                    model=MODEL, messages=messages, max_tokens=1, temperature=0)
-                usage = getattr(response, "usage", None)
-                entry[label] = {"вход": getattr(usage, "prompt_tokens", None),
-                                "из_кеша": _cached_from_usage(usage)}
+                entry[label] = _cache_test_call(scenario[label], stream=stream)
             except Exception as exc:          # noqa: BLE001 - причину показываем в ответе
                 entry[label] = {"ошибка": f"{type(exc).__name__}: {str(exc)[:300]}"}
+        warm, measured = scenario["прогрев"], scenario["замер"]
         same = 0
         while same < min(len(warm), len(measured)) and warm[same] == measured[same]:
             same += 1
-        common_chars = sum(len(message["content"]) for message in measured[:same])
-        common_tokens = _rough_tokens(common_chars)
+        common_chars = sum(len(message["content"]) for message in warm[:same])
+        entry["общий_префикс"] = {"сообщений": same, "симв": common_chars,
+                                  "~ток": _rough_tokens(common_chars)}
+        entry["хвост_прогрева_симв"] = sum(len(message["content"]) for message in warm[same:])
+        entry["ведущий_system_симв"] = _leading_system_chars(warm)
         cached = entry["замер"].get("из_кеша")
-        entry["общий_префикс"] = {"сообщений": same, "симв": common_chars, "~ток": common_tokens}
-        if isinstance(cached, int) and common_tokens:
-            entry["доля_префикса_в_кеше"] = round(cached / common_tokens, 2)
+        warm_in = entry["прогрев"].get("вход")
+        if isinstance(cached, int) and isinstance(warm_in, int) and warm_in:
+            # 1.0 — из кеша пришёл весь прогрев; чем меньше, тем раньше оборвался общий префикс.
+            entry["доля_прогрева_в_кеше"] = round(cached / warm_in, 2)
         scenarios[name] = entry
     print(f"[cache-test] {json.dumps(scenarios, ensure_ascii=False)}", flush=True)
-    return jsonify({"ok": True, "model": MODEL, "scenarios": scenarios}), 200, headers
+    return jsonify({"ok": True, "model": MODEL,
+                    "рассказ": {"stream": True, "temperature": 0.8,
+                                "frequency_penalty": FREQ_PENALTY,
+                                "presence_penalty": PRES_PENALTY,
+                                "reasoning_effort": CHAT_REASONING_EFFORT or None},
+                    "scenarios": scenarios}), 200, headers
 
 
 def _summary_get(sid):
