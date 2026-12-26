@@ -61,6 +61,10 @@ ADAPTIVE_RULES = os.getenv("ADAPTIVE_RULES", "1") != "0"
 # его по этому префиксу и ставит сразу после постоянного блока: пока режим не меняется,
 # этот кусок — общий префикс соседних ходов, и провайдер отдаёт его из кеша.
 RULES_NOTE = "ПРАВИЛА ЭТОГО ХОДА.\n"
+# Старые листы состояния остаются в истории (Alpha 7.4.19, «сквозные заметки»), чтобы
+# запрос хода продолжал прошлый и попадал в кеш. Они устарели: верны только числа последнего листа.
+STALE_NOTE_RULE = ("\nПрежние листы состояния в истории — устаревшие снимки прошлых ходов; "
+                   "верны только числа последнего листа перед текущим действием игрока.")
 
 SYSTEM_PROMPT = """
 Ты — ИИ-мастер текстовой RPG в жанре тёмного фэнтези, D&D и LitRPG. Веди связное приключение на естественном русском. Управляй миром, NPC и последствиями. Решения, мысли и реплики героя оставляй игроку.
@@ -642,7 +646,7 @@ def prepare_narration(messages, game_state, action, check, result, *,
         # сразу после постоянного блока, чтобы оно попадало в общий префикс соседних ходов.
         messages = messages[:-2] + [{"role": "system", "content": RULES_NOTE + tail_rules}] + messages[-2:]
     messages[0]["content"] += (NPC_CONTINUITY_PROMPT + story_prompt(game_state.get("story_mode"))
-                                   + content_prompt(game_state.get("content_mode")))
+                                   + content_prompt(game_state.get("content_mode")) + STALE_NOTE_RULE)
     if inline_enabled:
         # Одинаково для всех режимов: только то, что не зависит от хода.
         messages[0]["content"] += "\n\n" + PROTOCOL_PROMPT + WORLD_PROMPT

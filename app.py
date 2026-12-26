@@ -64,7 +64,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.4.18"
+APP_REVISION = "world-alpha7.4.19"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -672,7 +672,7 @@ def _prefix_probe(messages, key, *, folded, start, mode=None, setup=False):
     return line
 
 
-# ── Что провайдер на самом деле кладёт в кеш (Alpha 7.4.18) ─────────────────
+# ── Что провайдер на самом деле кладёт в кеш (Alpha 7.4.19) ─────────────────
 # Первый прогон (7.4.16) показал: провайдер кеширует префикс целиком, если запрос простой
 # (один system, без потока). В 7.4.17 выяснилось: кеш отдаётся, только когда новый запрос —
 # продолжение прошлого целиком; общий префикс сам по себе не кешируется. А в игре из кеша приходит
@@ -783,6 +783,22 @@ def _cache_test_scenarios():
     scenarios.append({"имя": "заметки-в-истории",
                       "прогрев": warm,
                       "замер": warm + [reply, state2, action2]})
+
+    # ── Прогон 7.4.19: порог ведущего системного блока ───────────────────────
+    # В 7.4.18 блок ~10 тыс. токенов (два system) из кеша пришёл (9984), а блок
+    # 1275 токенов (один system) — ноль. В игре ведущий блок — два system: промпт
+    # (3240) + правила, а правила бывают короткими (talk/observe, 958) и длинными
+    # (full, 5680). Два сценария повторяют эти размеры, заметки — в хвосте:
+    # если короткий блок (~4.2 тыс.) кешируется, тихие ходы тоже не теряют кеш.
+    for name, sizes in (("блок-4k", (160, 75)), ("блок-6k", (180, 155))):
+        systems = [
+            _cache_test_message("system", f"[{name}] Ты мастер настольной игры. " + _cache_test_block(sizes[0])),
+            _cache_test_message("system", "ПРАВИЛА ЭТОГО ХОДА.\n" + _cache_test_block(sizes[1], 5000)),
+        ]
+        base = systems + dialogue()
+        scenarios.append({"имя": name,
+                          "прогрев": base + [memory, state1, action],
+                          "замер": base + [action, reply, memory, state2, action2]})
     return scenarios
 
 
@@ -957,14 +973,53 @@ def _with_state_note(tail, state_notes, memory=None):
     Резюме прошлого (memory) — отдельным system-сообщением прямо перед листом: в системном
     блоке наверху оно менялось бы каждые несколько ходов и сбрасывало кеш префикса.
     """
+    notes = _state_note_messages(state_notes, memory)
+    if not notes:
+        return tail
+    return tail[:-1] + notes + tail[-1:] if tail else notes
+
+
+def _state_note_messages(state_notes, memory=None):
+    """Заметки хода: резюме прошлого, затем лист состояния."""
     notes = []
     if memory:
         notes.append({"role": "system", "content": memory})
     if state_notes:
         notes.append({"role": "system", "content": "\n\n".join(state_notes)})
-    if not notes:
-        return tail
-    return tail[:-1] + notes + tail[-1:] if tail else notes
+    return notes
+
+
+# ── Сквозные заметки (Alpha 7.4.19) ─────────────────────────────────────────
+# 7.4.17–7.4.18 показали: провайдер отдаёт из кеша либо весь прошлый запрос целиком
+# (когда новый — его продолжение), либо только ведущий системный блок. Значит, чтобы
+# в кеш попали история, резюме и лист, прошлый ход должен остаться в запросе дословно:
+#   [.., резюме_N, лист_N, действие_N] → [.., резюме_N, лист_N, действие_N, ответ_N,
+#                                           резюме_{N+1}, лист_{N+1}, действие_{N+1}]
+# Заметки прошлого хода запоминаются на сессию и вставляются перед прошлым действием.
+# Если начало запроса изменилось (сдвиг окна истории, смена режима правил, правка
+# сохранённой реплики), старые заметки выбрасываются — запрос снова обычный.
+# По умолчанию выключено: замер показал, что ведущий системный блок (~8.9 тыс. токенов)
+# и так приходит из кеша, а сквозные заметки добавляют ~1 тыс. токенов листа за ход в
+# контекст ради экономии ~0.4 тыс. токенов окна истории — выигрыш только при дешёвом кеше
+# (≤ ~0.2 цены входа). Включается переменной окружения STICKY_NOTES=1.
+STICKY_NOTES = (os.getenv("STICKY_NOTES") or "").strip().lower() in ("1", "true", "on", "yes")
+_LAST_NOTES = {}
+_LAST_NOTES_LOCK = threading.Lock()
+_LAST_NOTES_KEYS = 256
+
+
+def _last_notes_get(key):
+    with _LAST_NOTES_LOCK:
+        record = _LAST_NOTES.get(key)
+    return dict(record) if record else None
+
+
+def _last_notes_remember(key, record):
+    with _LAST_NOTES_LOCK:
+        _LAST_NOTES.pop(key, None)
+        _LAST_NOTES[key] = record
+        while len(_LAST_NOTES) > _LAST_NOTES_KEYS:
+            _LAST_NOTES.pop(next(iter(_LAST_NOTES)))
 
 
 def _messages_with_memory(messages, session_id, *, character_setup=False, party_id=None):
@@ -997,7 +1052,31 @@ def _messages_with_memory(messages, session_id, *, character_setup=False, party_
     if character_setup:
         return system + _with_state_note(dialogue[-1:], state_notes, memory)
     # Даже для старого сохранения без резюме ближайшая проверка остаётся целиком.
-    tail = _recent_dialogue(dialogue, floor=max(0, min(summary["folded"], len(dialogue) - 3)))
+    floor = max(0, min(summary["folded"], len(dialogue) - 3))
+    tail = _recent_dialogue(dialogue, floor=floor)
+    notes = _state_note_messages(state_notes, memory)
+    key = party_id or session_id
+    if STICKY_NOTES and key and tail and len(tail) == len(dialogue) - _history_start(dialogue, floor):
+        head = hashlib.sha1("\x00".join(message["content"] for message in system).encode("utf-8")).hexdigest()
+        start = _history_start(dialogue, floor)
+        previous = _last_notes_get(key)
+        # Заметки всех прошлых ходов, чьи действия ещё в окне: запрос хода остаётся
+        # продолжением прошлого, пока начало (системный блок, правила, окно) не изменилось.
+        entries = []
+        if previous and previous["head"] == head and previous["start"] == start:
+            entries = [entry for entry in previous["entries"]
+                       if entry["index"] >= start and entry["index"] < len(dialogue) - 1
+                       and dialogue[entry["index"]]["content"] == entry["action"]]
+        if entries:
+            by_index = {entry["index"]: entry["notes"] for entry in entries}
+            rebuilt = []
+            for offset, message in enumerate(tail):
+                rebuilt.extend(dict(note) for note in by_index.get(start + offset, ()))
+                rebuilt.append(message)
+            tail = rebuilt
+        entries.append({"index": len(dialogue) - 1, "action": dialogue[-1]["content"],
+                        "notes": [dict(message) for message in notes]})
+        _last_notes_remember(key, {"head": head, "start": start, "entries": entries})
     return system + _with_state_note(tail, state_notes, memory)
 
 

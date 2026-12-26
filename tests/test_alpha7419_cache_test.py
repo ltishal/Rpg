@@ -1,4 +1,4 @@
-"""Alpha 7.4.18: /admin/cache-test — что провайдер на самом деле кладёт в кеш.
+"""Alpha 7.4.19: /admin/cache-test — что провайдер на самом деле кладёт в кеш.
 
 Первый прогон (7.4.16) показал: простой запрос кешируется целиком, включая историю.
 Значит, в игре префикс рвёт форма запроса. Прогон 7.4.17 показал: кеш срабатывает, только когда новый запрос — продолжение прошлого целиком.
@@ -17,7 +17,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = ["история", "без-заметок", "как-в-игре", "заметки-как-user",
-             "как-в-игре-стрим", "два-system", "как-в-игре-большой-system", "заметки-в-истории"]
+             "как-в-игре-стрим", "два-system", "как-в-игре-большой-system", "заметки-в-истории",
+             "блок-4k", "блок-6k"]
 
 
 @pytest.fixture(scope="module")
@@ -74,7 +75,7 @@ def test_route_requires_basic_auth(game, monkeypatch):
     assert client.get("/admin/cache-test", headers=auth_header()).status_code == 200
 
 
-def test_route_reports_eight_scenarios(game, monkeypatch):
+def test_route_reports_ten_scenarios(game, monkeypatch):
     monkeypatch.setenv("TOKEN_ADMIN_PASSWORD", "secret")
     fake = FakeClient()
     monkeypatch.setattr(game, "client", fake)
@@ -85,12 +86,12 @@ def test_route_reports_eight_scenarios(game, monkeypatch):
     assert body["model"] == game.MODEL
     scenarios = body["scenarios"]
     assert set(scenarios) == set(SCENARIOS)
-    assert len(fake.calls) == 16
+    assert len(fake.calls) == 20
 
     # Обычные запросы — короткие и холодные; потоковый — с боевыми параметрами рассказа.
     plain = [call for call in fake.calls if not call.get("stream")]
     streamed = [call for call in fake.calls if call.get("stream")]
-    assert len(plain) == 14 and len(streamed) == 2
+    assert len(plain) == 18 and len(streamed) == 2
     assert all(call["max_tokens"] == 1 and call["temperature"] == 0 for call in plain)
     for call in streamed:
         assert call["stream_options"] == {"include_usage": True}
@@ -100,8 +101,8 @@ def test_route_reports_eight_scenarios(game, monkeypatch):
 
     # Метка сценария в system — сценарии не делят кеш между собой.
     systems = {name: scenarios[name] for name in SCENARIOS}
-    first_systems = [fake.calls[index * 2]["messages"][0]["content"] for index in range(8)]
-    assert len(set(first_systems)) == 8
+    first_systems = [fake.calls[index * 2]["messages"][0]["content"] for index in range(10)]
+    assert len(set(first_systems)) == 10
     assert all(f"[{name}]" in text for name, text in zip(SCENARIOS, first_systems))
 
     # Общий префикс: у «как-в-игре» заметки в хвосте не входят — общие только 6 сообщений.
@@ -127,6 +128,13 @@ def test_route_reports_eight_scenarios(game, monkeypatch):
     assert [m["role"] for m in fake.calls[14]["messages"][-3:]] == ["system", "system", "user"]
     assert "HP 14/14" in fake.calls[14]["messages"][-2]["content"]
     assert "HP 12/14" in fake.calls[15]["messages"][-2]["content"]
+    # «блок-4k» и «блок-6k»: два ведущих system как в игре (промпт + короткие/длинные правила),
+    # заметки в хвосте — общий префикс 7 сообщений, ведущий блок ~4.3 и ~6.2 тыс. токенов.
+    for name in ("блок-4k", "блок-6k"):
+        assert scenarios[name]["общий_префикс"]["сообщений"] == 7
+        assert scenarios[name]["хвост_прогрева_симв"] > 2000
+    assert 10000 < scenarios["блок-4k"]["ведущий_system_симв"] < 16000
+    assert scenarios["блок-6k"]["ведущий_system_симв"] > 16000
 
     # Замер — второй вызов сценария, числа из usage как есть; доля считается от входа прогрева.
     assert scenarios["история"]["замер"] == {"вход": 1002, "из_кеша": 200}
