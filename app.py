@@ -64,7 +64,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.4.13"
+APP_REVISION = "world-alpha7.4.15"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -607,6 +607,69 @@ _SUMMARY_STATE = {}
 _SUMMARY_LOCK = threading.Lock()
 _SUMMARY_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rpg-summary")
 _SUMMARY_JOB = threading.BoundedSemaphore(1)
+
+# Зонд стабильности префикса (Alpha 7.4.15): держит последний собранный запрос партии и печатает
+# в лог одну строку о том, где он разошёлся с предыдущим ходом. Кеш провайдера — это общий
+# префикс соседних запросов; /admin/tokens показывает только его длину, а зонд — какое именно
+# сообщение его рвёт (сдвиг окна истории, смена режима правил, правка уже сохранённой реплики).
+PREFIX_PROBE = (os.getenv("PREFIX_PROBE") or "1").strip().lower() not in ("0", "false", "off")
+_PREFIX_LAST = {}
+_PREFIX_LOCK = threading.Lock()
+_PREFIX_KEYS = 64
+
+
+def _common_prefix_chars(left, right):
+    limit = min(len(left), len(right))
+    index = 0
+    while index < limit and left[index] == right[index]:
+        index += 1
+    return index
+
+
+def _rough_tokens(chars):
+    # Грубая оценка для лога: русский текст — около 3.6 символа на токен.
+    return int(chars / 3.6)
+
+
+def _prefix_probe(messages, key, *, folded, start, mode=None, setup=False):
+    """Одна строка в лог: сколько у запроса общего с прошлым ходом и где первое отличие."""
+    if not PREFIX_PROBE:
+        return None
+    signature = [(message.get("role"), message.get("content") or "") for message in messages]
+    total_chars = sum(len(content) for _, content in signature)
+    with _PREFIX_LOCK:
+        previous = _PREFIX_LAST.pop(key, None)
+        _PREFIX_LAST[key] = signature
+        while len(_PREFIX_LAST) > _PREFIX_KEYS:
+            _PREFIX_LAST.pop(next(iter(_PREFIX_LAST)))
+    tail = f"folded={folded} окно_с={start} mode={mode} setup={int(bool(setup))}"
+    if previous is None:
+        line = (f"[prefix] {key[:8]} первый_запрос {tail} сообщений={len(signature)} "
+                f"симв={total_chars} ~ток={_rough_tokens(total_chars)}")
+        print(line, flush=True)
+        return line
+    same = 0
+    while same < min(len(previous), len(signature)) and previous[same] == signature[same]:
+        same += 1
+    prefix_chars = sum(len(content) for _, content in signature[:same])
+    if same < len(signature) and same < len(previous):
+        (old_role, old_content), (role, content) = previous[same], signature[same]
+        inside = _common_prefix_chars(content, old_content) if old_role == role else 0
+        prefix_chars += inside
+        diff = (f"индекс={same} роль={old_role}->{role} внутри={inside} "
+                f"длина={len(old_content)}->{len(content)}")
+    elif same < len(signature):
+        role, content = signature[same]
+        diff = f"индекс={same} роль={role} новое_сообщение длина={len(content)}"
+    elif same < len(previous):
+        diff = f"индекс={same} запрос короче на {len(previous) - same} сообщений"
+    else:
+        diff = "нет"
+    line = (f"[prefix] {key[:8]} {tail} совпало_сообщений={same}/{len(signature)} "
+            f"префикс_симв={prefix_chars}/{total_chars} "
+            f"~ток={_rough_tokens(prefix_chars)}/{_rough_tokens(total_chars)} первое_отличие: {diff}")
+    print(line, flush=True)
+    return line
 
 
 def _summary_get(sid):
@@ -1463,13 +1526,24 @@ def api_chat():
     except ValueError as exc:
         return jsonify({"error": str(exc), "code": "action_invalid"}), 400
     turn_id = request_id or uuid4().hex
+    session_id = _header_token("X-Session-Id", 64)
+    full_dialogue = _dialogue_messages(messages)
     messages = _messages_with_memory(
-        messages, _header_token("X-Session-Id", 64), character_setup=setup_turn,
+        messages, session_id, character_setup=setup_turn,
         party_id=party["id"] if party else None,
     )
 
     if inline_enabled:
         messages[0]["content"] += "\nПосле обычного видимого ответа обязательно добавь блок [[STATE_DELTA]]…[[/STATE_DELTA]] согласно протоколу. Это не часть видимой карточки. Не превышай обычную длину повествования; оставь место для JSON."
+    probe_summary = PARTIES.summary(party["id"]) if party else _summary_get(session_id)
+    try:
+        _prefix_probe(
+            messages, party["id"] if party else (session_id or "без-сессии"),
+            folded=probe_summary["folded"], start=_history_start(full_dialogue, probe_summary["folded"]),
+            mode=token_diag.get("mode"), setup=setup_turn,
+        )
+    except Exception as exc:                # noqa: BLE001 - зонд не должен ломать ход
+        app.logger.warning("Зонд префикса: %s", type(exc).__name__)
     visitor_id = request.cookies.get(PRESENCE_COOKIE, "")
     narration_limit = NARRATION_SETUP_TOKENS if setup_turn else narration_budget(str(action.get("content", "")), NARRATION_MAX_TOKENS)
     if inline_enabled:
