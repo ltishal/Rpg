@@ -639,12 +639,13 @@ def prepare_narration(messages, game_state, action, check, result, *,
         tail_rules += MEMORY_RULE
     messages = messages[:-1] + [{
         "role": "system",
-        "content": (state_note + json.dumps(projected, ensure_ascii=False, separators=(",", ": ") if mode != "legacy" else None) + length_note),
+        "content": (state_note + json.dumps(projected, ensure_ascii=False, separators=(",", ": ") if mode != "legacy" else None)),
     }] + messages[-1:]
-    if tail_rules:
+    rules_text = tail_rules + length_note
+    if rules_text:
         # Правила хода — отдельным system-сообщением: app._messages_with_memory ставит его
         # сразу после постоянного блока, чтобы оно попадало в общий префикс соседних ходов.
-        messages = messages[:-2] + [{"role": "system", "content": RULES_NOTE + tail_rules}] + messages[-2:]
+        messages = messages[:-2] + [{"role": "system", "content": RULES_NOTE + rules_text}] + messages[-2:]
     messages[0]["content"] += (NPC_CONTINUITY_PROMPT + story_prompt(game_state.get("story_mode"))
                                    + content_prompt(game_state.get("content_mode")) + STALE_NOTE_RULE)
     if inline_enabled:

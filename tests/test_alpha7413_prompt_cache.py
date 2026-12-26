@@ -20,6 +20,7 @@ import pytest
 
 from engine.combat import COMBAT_PROMPT
 from engine.context_policy import QUIET_RULE
+from engine.turns import LENGTH_NOTE
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -167,3 +168,21 @@ def test_consecutive_turns_share_the_common_prefix(game):
     assert a[1]["content"] == b[1]["content"] and a[1]["content"].startswith(game.RULES_NOTE)
     # Общий префикс захватывает и начало окна истории, а не только два system-сообщения.
     assert common >= 2 + len(base)
+
+
+def test_length_rule_is_cached_with_the_rules_not_in_the_sheet(game):
+    """Alpha 7.4.20: правило длины и правило хода — в блоке правил (общий префикс ходов),
+    а не в листе состояния, который каждый ход свежий и платный целиком."""
+    state = hero(game)
+    quiet, quiet_mode = narration(game, state, "Осматриваюсь")
+    fight, fight_mode = narration(game, state, "Атакую")
+    assert quiet_mode in ("talk", "observe") and fight_mode == "full"
+    quiet_rules = tail_message(quiet, game.RULES_NOTE)
+    fight_rules = tail_message(fight, game.RULES_NOTE)
+    assert LENGTH_NOTE in quiet_rules and LENGTH_NOTE in fight_rules
+    assert quiet_rules.split(LENGTH_NOTE)[0] != fight_rules.split(LENGTH_NOTE)[0]
+    for messages in (quiet, fight):
+        sheet = tail_message(messages, game.STATE_NOTE)
+        assert LENGTH_NOTE not in sheet
+        # JSON листа — сразу за преамбулой и до конца сообщения, без хвоста-правил
+        assert sheet.rstrip().endswith("}")

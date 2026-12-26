@@ -16,7 +16,7 @@ from engine import arsenal, equipment
 from engine.combat import narrated_ranged_check, narrated_weapon, strike
 from engine.constructor import apply_blueprints, recipes
 from engine.state import DEFAULT_STATE
-from engine.turns import prepare_narration
+from engine.turns import RULES_NOTE, prepare_narration
 
 STATE_NOTE_PREFIX = "["  # лист состояния начинается с маркера
 
@@ -196,7 +196,12 @@ class SumDiceTest(unittest.TestCase):
         sheet = [m for m in messages if m.get('role') == 'system'
                  and isinstance(m.get('content'), str) and STATE_NOTE_PREFIX in m['content']][-1]
         self.assertIn('1d6+2 + 1d4 (огонь)', sheet['content'])
-        self.assertIn('/roll 1d6+2+1d4', sheet['content'])
+        # Формула броска живёт в правилах хода (RULES_NOTE), а не в листе — с этой версии
+        # они стоят в общем префиксе соседних ходов и приходят из кеша.
+        rules = [m for m in messages if m.get('role') == 'system'
+                 and isinstance(m.get('content'), str) and m['content'].startswith(RULES_NOTE)]
+        self.assertEqual(len(rules), 1)
+        self.assertIn('/roll 1d6+2+1d4', rules[0]['content'])
 
 
 class EnchantDiceUiTest(unittest.TestCase):
