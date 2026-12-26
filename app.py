@@ -589,6 +589,10 @@ RECENT_HISTORY_CHARS = max(800, int(os.getenv("RECENT_HISTORY_CHARS", "2400")))
 # Окно истории сдвигается только на границе пачки: иначе первый элемент хвоста меняется
 # каждый ход и общий префикс запроса с прошлым ходом обрывается — история не попадает в кеш.
 HISTORY_BATCH = 4
+# Верхняя граница окна истории. Пока окно не переросло её, начало окна стоит на месте
+# и префикс запроса (постоянный блок + правила + история) целиком совпадает с прошлым
+# ходом — провайдер отдаёт его из кеша. Отступ только на переполнении.
+HISTORY_HIGH_CHARS = max(RECENT_HISTORY_CHARS, int(os.getenv("HISTORY_HIGH_CHARS", str(RECENT_HISTORY_CHARS * 4))))
 SUMMARY_INPUT_CHARS = max(600, int(os.getenv("SUMMARY_INPUT_CHARS", "1800")))
 SUMMARY_MAX_TOKENS = max(128, int(os.getenv("SUMMARY_MAX_TOKENS", "400")))
 SUMMARY_MAX_SESSIONS = int(os.getenv("SUMMARY_MAX_SESSIONS", "128"))
@@ -631,34 +635,53 @@ def _dialogue_messages(messages):
     return dialogue
 
 
+def _history_start(dialogue, floor=0):
+    """Начало окна истории — граница HISTORY_BATCH не раньше floor.
+
+    Окно растёт, пока не перевалит HISTORY_HIGH_CHARS, и только тогда отступает
+    до RECENT_HISTORY_CHARS. Между отступами начало окна стоит на месте, поэтому
+    общий префикс запроса с прошлым ходом включает и историю, а не только
+    постоянный блок с правилами: провайдер отдаёт историю из кеша.
+    """
+    total = len(dialogue)
+    if not total:
+        return 0
+    floor = max(0, min(floor, total - 1))
+    start = ((floor + HISTORY_BATCH - 1) // HISTORY_BATCH) * HISTORY_BATCH
+    if start >= total:
+        return max(0, total - 1)
+    suffix = sum(len(dialogue[index].get("content", "")) for index in range(start, total))
+    if suffix <= HISTORY_HIGH_CHARS:
+        return start
+    while start + HISTORY_BATCH < total and suffix > RECENT_HISTORY_CHARS:
+        suffix -= sum(len(dialogue[index].get("content", "")) for index in range(start, start + HISTORY_BATCH))
+        start += HISTORY_BATCH
+    return start
+
+
 def _recent_dialogue(dialogue, floor=0):
     """Приоритет у непрерывного хвоста: действие, последняя проверка и ответ.
 
-    Начало окна — всегда на границе HISTORY_BATCH (считая от начала всего диалога, floor
-    задаёт то, что уже свёрнуто в резюме). Тогда при добавлении двух сообщений за ход
-    начало окна не двигается, и префикс запроса переживает ход — провайдер отдаёт историю
-    из кеша. Без выравнивания окно сдвигается каждый ход и кеш истории недостижим.
+    Начало окна — на границе HISTORY_BATCH (считая от начала всего диалога, floor
+    задаёт то, что уже свёрнуто в резюме) и не двигается, пока окно не переросло
+    HISTORY_HIGH_CHARS: иначе первый элемент хвоста меняется каждый-второй ход и
+    кеш истории недостижим.
     """
-    remaining = RECENT_HISTORY_CHARS
-    start = len(dialogue)
-    for index in range(len(dialogue) - 1, floor - 1, -1):
-        content = dialogue[index].get("content", "")
-        if len(content) > remaining:
-            break
-        remaining -= len(content)
-        start = index
-    if start == len(dialogue):
-        # Новейшее сообщение не влезло целиком — режем его, как и раньше.
-        if not dialogue or RECENT_HISTORY_CHARS < 160:
-            return []
-        content = dialogue[-1].get("content", "")
-        head = RECENT_HISTORY_CHARS // 2
-        end = RECENT_HISTORY_CHARS - head - len(" […] ")
-        return [{**dialogue[-1], "content": content[:head] + " […] " + content[-end:]}]
-    start += (-start) % HISTORY_BATCH
-    if start >= len(dialogue):
+    if not dialogue:
+        return []
+    start = _history_start(dialogue, floor)
+    tail = dialogue[start:]
+    if not tail:
         return dialogue[-1:]
-    return dialogue[start:]
+    if start == len(dialogue) - 1 and len(tail[0].get("content", "")) > RECENT_HISTORY_CHARS:
+        # Новейшее сообщение не влезло целиком — режем его, как и раньше.
+        if RECENT_HISTORY_CHARS < 160:
+            return []
+        content = tail[0].get("content", "")
+        head = RECENT_HISTORY_CHARS // 2
+        end = RECENT_HISTORY_CHARS - head - len(" [\u2026] ")
+        return [{**tail[0], "content": content[:head] + " [\u2026] " + content[-end:]}]
+    return tail
 
 
 def _with_state_note(tail, state_notes, memory=None):
@@ -723,7 +746,9 @@ def _store_summary(party_id, session_id, text, folded):
 def _refresh_summary(dialogue, session_id, turn_id, party_id=None):
     summary = PARTIES.summary(party_id) if party_id else _summary_get(session_id)
     folded = summary["folded"]
-    target = min(len(dialogue) - KEEP_RECENT, folded + SUMMARY_MAX_BATCH_MESSAGES)
+    # Сворачиваем ровно то, что ушло из окна истории: тогда свёртка не тянет
+    # начало окна за собой каждый ход и не ломает кеш префикса.
+    target = min(_history_start(dialogue, folded), folded + SUMMARY_MAX_BATCH_MESSAGES)
     if target - folded < SUMMARY_BATCH_MESSAGES:
         return
     recent = _budgeted_dialogue(dialogue[folded:target], SUMMARY_INPUT_CHARS)
@@ -779,7 +804,7 @@ def _schedule_summary(messages, session_id, turn_id, party_id=None):
         return
     dialogue = _dialogue_messages(messages)
     summary = PARTIES.summary(party_id) if party_id else _summary_get(session_id)
-    if len(dialogue) - summary["folded"] < KEEP_RECENT + SUMMARY_BATCH_MESSAGES:
+    if _history_start(dialogue, summary["folded"]) - summary["folded"] < SUMMARY_BATCH_MESSAGES:
         return
     # No backlog: busy chat traffic can delay a refresh until a following turn.
     if not _SUMMARY_JOB.acquire(blocking=False):

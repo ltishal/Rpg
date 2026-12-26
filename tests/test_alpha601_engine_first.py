@@ -121,11 +121,14 @@ class SummaryModeTest(unittest.TestCase):
     def test_local_summary_makes_no_model_call(self):
         sid = "local-" + uuid4().hex
         with patch.object(self.m, "_measured_completion",
-                          side_effect=AssertionError("модель звать нельзя")):
+                          side_effect=AssertionError("модель звать нельзя")), \
+                patch.object(self.m, "RECENT_HISTORY_CHARS", 100), \
+                patch.object(self.m, "HISTORY_HIGH_CHARS", 200):
+            expected = self.m._history_start(_dialogue(8), 0)
             self.m._refresh_summary(_dialogue(8), sid, "turn-local")
         saved = self.m._summary_get(sid)
-        self.assertEqual(saved["folded"], min(len(_dialogue(8)) - self.m.KEEP_RECENT,
-                                              self.m.SUMMARY_MAX_BATCH_MESSAGES))
+        self.assertEqual(saved["folded"], expected)
+        self.assertGreater(saved["folded"], 0)
         self.assertIn("Игрок:", saved["text"])
         self.assertIn("Мастер:", saved["text"])
         self.assertLessEqual(len(saved["text"]), self.m.SUMMARY_MAX_CHARS)
@@ -133,23 +136,28 @@ class SummaryModeTest(unittest.TestCase):
     def test_local_summary_keeps_folding(self):
         sid = "local2-" + uuid4().hex
         with patch.object(self.m, "_measured_completion",
-                          side_effect=AssertionError("модель звать нельзя")):
+                          side_effect=AssertionError("модель звать нельзя")), \
+                patch.object(self.m, "RECENT_HISTORY_CHARS", 100), \
+                patch.object(self.m, "HISTORY_HIGH_CHARS", 200):
             self.m._refresh_summary(_dialogue(10), sid, "turn-a")
             first = self.m._summary_get(sid)["folded"]
-            self.m._refresh_summary(_dialogue(13), sid, "turn-b")
+            self.m._refresh_summary(_dialogue(20), sid, "turn-b")
         second = self.m._summary_get(sid)["folded"]
         self.assertGreater(second, first)
 
     def test_off_mode_just_folds_without_summary(self):
         sid = "off-" + uuid4().hex
         with patch.object(self.m, "SUMMARY_MODE", "off"), \
+                patch.object(self.m, "RECENT_HISTORY_CHARS", 100), \
+                patch.object(self.m, "HISTORY_HIGH_CHARS", 200), \
                 patch.object(self.m, "_measured_completion",
                              side_effect=AssertionError("модель звать нельзя")):
+            expected = self.m._history_start(_dialogue(8), 0)
             self.m._refresh_summary(_dialogue(8), sid, "turn-off")
         saved = self.m._summary_get(sid)
         self.assertEqual(saved["text"], "")
-        self.assertEqual(saved["folded"], min(len(_dialogue(8)) - self.m.KEEP_RECENT,
-                                              self.m.SUMMARY_MAX_BATCH_MESSAGES))
+        self.assertEqual(saved["folded"], expected)
+        self.assertGreater(saved["folded"], 0)
 
     def test_llm_mode_still_asks_model_once(self):
         sid = "llm-" + uuid4().hex
@@ -162,6 +170,8 @@ class SummaryModeTest(unittest.TestCase):
             return types.SimpleNamespace(choices=[choice])
 
         with patch.object(self.m, "SUMMARY_MODE", "llm"), \
+                patch.object(self.m, "RECENT_HISTORY_CHARS", 100), \
+                patch.object(self.m, "HISTORY_HIGH_CHARS", 200), \
                 patch.object(self.m, "_measured_completion", side_effect=fake):
             self.m._refresh_summary(_dialogue(8), sid, "turn-llm")
         self.assertEqual(calls, ["summary"])

@@ -108,23 +108,38 @@ def test_summary_does_not_change_the_system_block(game):
     assert built[-3]["content"].startswith("[РЕЗЮМЕ ПРОШЛОГО]")
 
 
-def test_history_window_start_holds_for_a_turn(game):
+def test_history_window_start_holds_while_under_the_high_water_mark(game):
     def dialogue(n):
         return [{"role": "user" if i % 2 == 0 else "assistant",
                  "content": f"сообщение {i} " + "х" * 180}
                 for i in range(n)]
 
-    full = dialogue(16)
+    # Пока окно не перевалило HISTORY_HIGH_CHARS, начало окна стоит на месте:
+    # общий префикс соседних ходов включает всю историю, а не только правила.
     first = game._recent_dialogue(dialogue(14))
-    second = game._recent_dialogue(full)
-    start = [m["content"] for m in full].index(first[0]["content"])
+    second = game._recent_dialogue(dialogue(16))
+    assert first[0]["content"] == second[0]["content"] == dialogue(16)[0]["content"]
+    assert len(second) == len(first) + 2
+
+
+def test_history_window_trim_lands_on_batch_boundary(game):
+    def dialogue(n):
+        return [{"role": "user" if i % 2 == 0 else "assistant",
+                 "content": f"сообщение {i} " + "х" * 180}
+                for i in range(n)]
+
+    full = dialogue(80)  # ~16 000 символов — больше HISTORY_HIGH_CHARS
+    tail = game._recent_dialogue(full)
+    start = [m["content"] for m in full].index(tail[0]["content"])
     assert start % game.HISTORY_BATCH == 0
-    # Второй ход добавил два сообщения — начало окна осталось на месте.
-    assert start == 4
-    assert second[0]["content"] == first[0]["content"]
-    assert len(second) > len(first)
-    # Бюджет символов не превышен.
-    assert sum(len(m["content"]) for m in second) <= game.RECENT_HISTORY_CHARS
+    # После отступа окно снова укладывается в нижнюю границу, хвост цел.
+    assert sum(len(m["content"]) for m in tail) <= game.RECENT_HISTORY_CHARS
+    assert tail[-1]["content"] == full[-1]["content"]
+    # И дальше начало снова стоит: следующий ход префикс не рвёт.
+    grown = full + [{"role": "user", "content": "новый ход"},
+                    {"role": "assistant", "content": "новый ответ"}]
+    assert game._recent_dialogue(grown)[0]["content"] == tail[0]["content"]
+
 
 def test_consecutive_turns_share_the_common_prefix(game):
     """Два соседних хода в одном режиме: общий префикс включает постоянный блок, правила и
