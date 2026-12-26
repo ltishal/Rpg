@@ -147,6 +147,100 @@ def projection(ctx, mode, query, profile=PROFILE):
     return out
 
 
+# Сущности в листе состояния (Alpha 7.4.21): полная карточка — только у тех, кто в фокусе
+# хода: участники сцены, упомянутые в действии, цель боя/проверки/эффекта, объект
+# у текущего места, раненый или только что получивший удар. Остальным — краткая запись:
+# id, имя, вид, место, статус. В обычном тихом ходу большинство записей краткие.
+SHEET_ENTITY_FIELDS = ("id", "name", "kind", "location", "status", "life_state")
+
+
+def _entity_key(value):
+    return str(value or "").casefold().replace("ё", "е").strip()
+
+
+def _focus_ids(ctx):
+    found = set()
+
+    def add(value):
+        if isinstance(value, str) and value:
+            found.add(value)
+
+    def collect(value, *fields):
+        if isinstance(value, dict):
+            for field in fields:
+                add(value.get(field))
+
+    combat = ctx.get("combat") if isinstance(ctx.get("combat"), dict) else {}
+    collect(combat, "target_id")
+    for enemy in combat.get("enemies") or []:
+        collect(enemy, "id", "world_target_id")
+    for hostile in ctx.get("hostiles") or []:
+        collect(hostile, "id")
+    for key in ("pending_check", "roll_result"):
+        entry = ctx.get(key)
+        collect(entry, "world_target_id", "target_id")
+        if isinstance(entry, dict):
+            collect(entry.get("check"), "world_target_id", "target_id")
+    for effect in ctx.get("active_effects") or []:
+        collect(effect, "target_id")
+    for offer in ctx.get("shop_offers") or []:
+        collect(offer, "seller_id")
+    return found
+
+
+def _entity_in_focus(entry, people, ids, query_stems, location):
+    keys = {_entity_key(entry.get("name"))}
+    keys.update(_entity_key(alias) for alias in entry.get("aliases") or [])
+    keys.discard("")
+    if keys & people or entry.get("id") in ids:
+        return True
+    if location and (entry.get("kind") == "location" and _entity_key(entry.get("location")) == location
+                     or location in keys):
+        return True
+    if query_stems and any(stems(key) & query_stems for key in keys):
+        return True
+    hp, maximum = entry.get("hp"), entry.get("max_hp")
+    if type(hp) is int and type(maximum) is int and 0 <= hp < maximum:
+        return True
+    return bool(entry.get("last_hit"))
+
+
+def _brief_entity(entry, location):
+    """Краткая карточка: не повторяет место сцены и статус, уже сказанный в life_state."""
+    card = {k: entry[k] for k in SHEET_ENTITY_FIELDS if k in entry}
+    if location and _entity_key(card.get("location")) == location:
+        card.pop("location", None)
+    if card.get("status") == card.get("life_state"):
+        card.pop("status", None)
+    return card
+
+
+def sheet_entities(ctx, query):
+    """Краткие карточки для сущностей вне фокуса хода. Копия контекста, без мутаций."""
+    entities = ctx.get("world_entities")
+    if not isinstance(entities, list) or not entities:
+        return ctx
+    scene = ctx.get("scene") if isinstance(ctx.get("scene"), dict) else {}
+    location = _entity_key(scene.get("location"))
+    people = set()
+    for person in scene.get("participants") or []:
+        if isinstance(person, dict):
+            person = person.get("name")
+        if isinstance(person, str):
+            people.add(_entity_key(person))
+    ids = _focus_ids(ctx)
+    query_stems = stems(query or "")
+    out = dict(ctx)
+    out["world_entities"] = [
+        entry if not isinstance(entry, dict)
+        or _entity_in_focus(entry, people, ids, query_stems, location)
+        else _brief_entity(entry, location)
+        for entry in entities
+    ]
+    return out
+
+
+
 def memory_text(summary, profile=PROFILE):
     """Compress consecutive identical digest lines only. Repetition count remains explicit."""
     if profile == "legacy" or not isinstance(summary, str):
