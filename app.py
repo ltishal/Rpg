@@ -64,7 +64,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.4.15"
+APP_REVISION = "world-alpha7.4.16"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -670,6 +670,110 @@ def _prefix_probe(messages, key, *, folded, start, mode=None, setup=False):
             f"~ток={_rough_tokens(prefix_chars)}/{_rough_tokens(total_chars)} первое_отличие: {diff}")
     print(line, flush=True)
     return line
+
+
+# ── Что провайдер на самом деле кладёт в кеш (Alpha 7.4.16) ─────────────────
+# Зонд [prefix] показал: наш запрос стабилен, окно не движется, история в общий префикс
+# входит — а провайдер всё равно отдаёт из кеша ровно системный блок. Маршрут отвечает,
+# кто виноват: провайдер кеширует только ведущий system, или ему мешают системные
+# заметки в хвосте (резюме и лист). Три сценария, по два коротких запроса каждый
+# (ответ — один токен): «история» — обычный диалог после system; «заметки-в-хвосте» —
+# как в игре; «заметки-как-user» — то же, но заметки с ролью user.
+_CACHE_TEST_LINE = "Строка %d: стабильный текст для проверки кеша префикса. "
+
+
+def _cache_test_block(lines):
+    return "".join(_CACHE_TEST_LINE % index for index in range(lines))
+
+
+def _cache_test_scenarios():
+    system = _cache_test_block(70)
+    pad = _cache_test_block(30)
+    u1 = "Иду вперёд по коридору. " + pad
+    a1 = "Коридор уходит в темноту. " + pad
+    u2 = "Осматриваю стены. " + pad
+    a2 = "На стенах — старые фрески. " + pad
+    u3, u4 = "Прислушиваюсь.", "Слышен шум воды."
+    memory = "[РЕЗЮМЕ ПРОШЛОГО]\n" + _cache_test_block(30)
+    state1 = "[ЛИСТ ПЕРЕД ХОДОМ ИГРОКА]\n" + _cache_test_block(30) + " HP 14/14"
+    state2 = "[ЛИСТ ПЕРЕД ХОДОМ ИГРОКА]\n" + _cache_test_block(30) + " HP 12/14"
+
+    def message(role, text):
+        return {"role": role, "content": text}
+
+    return [
+        ("история",
+         [message("system", system), message("user", u1), message("assistant", a1), message("user", u2)],
+         [message("system", system), message("user", u1), message("assistant", a1), message("user", u2),
+          message("assistant", a2), message("user", u3)]),
+        ("заметки-в-хвосте",
+         [message("system", system), message("user", u1), message("assistant", a1), message("user", u2),
+          message("system", memory), message("system", state1), message("user", u3)],
+         [message("system", system), message("user", u1), message("assistant", a1), message("user", u2),
+          message("assistant", a2), message("user", u3), message("system", memory), message("system", state2),
+          message("user", u4)]),
+        ("заметки-как-user",
+         [message("system", system), message("user", u1), message("assistant", a1), message("user", u2),
+          message("user", memory), message("user", state1), message("user", u3)],
+         [message("system", system), message("user", u1), message("assistant", a1), message("user", u2),
+          message("assistant", a2), message("user", u3), message("user", memory), message("user", state2),
+          message("user", u4)]),
+    ]
+
+
+def _admin_gate():
+    """Как у /admin/tokens: без пароля маршрута нет, с неверным паролем — 401."""
+    password = os.environ.get("TOKEN_ADMIN_PASSWORD", "")
+    headers = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex",
+               "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'"}
+    if not password:
+        return None, Response("Not found", 404, headers)
+    auth = request.authorization
+    if (not auth or auth.type != "basic" or auth.username != "admin"
+            or not secrets.compare_digest((auth.password or "").encode(), password.encode())):
+        headers["WWW-Authenticate"] = 'Basic realm="Cache test", charset="UTF-8"'
+        return None, Response("Authentication required", 401, headers)
+    return headers, None
+
+
+def _cached_from_usage(usage):
+    details = getattr(usage, "prompt_tokens_details", None)
+    if details is None:
+        return None
+    if isinstance(details, dict):
+        return details.get("cached_tokens")
+    return getattr(details, "cached_tokens", None)
+
+
+@app.route("/admin/cache-test")
+def admin_cache_test():
+    headers, refusal = _admin_gate()
+    if refusal is not None:
+        return refusal
+    scenarios = {}
+    for name, warm, measured in _cache_test_scenarios():
+        entry = {}
+        for label, messages in (("прогрев", warm), ("замер", measured)):
+            try:
+                response = client.chat.completions.create(
+                    model=MODEL, messages=messages, max_tokens=1, temperature=0)
+                usage = getattr(response, "usage", None)
+                entry[label] = {"вход": getattr(usage, "prompt_tokens", None),
+                                "из_кеша": _cached_from_usage(usage)}
+            except Exception as exc:          # noqa: BLE001 - причину показываем в ответе
+                entry[label] = {"ошибка": f"{type(exc).__name__}: {str(exc)[:300]}"}
+        same = 0
+        while same < min(len(warm), len(measured)) and warm[same] == measured[same]:
+            same += 1
+        common_chars = sum(len(message["content"]) for message in measured[:same])
+        common_tokens = _rough_tokens(common_chars)
+        cached = entry["замер"].get("из_кеша")
+        entry["общий_префикс"] = {"сообщений": same, "симв": common_chars, "~ток": common_tokens}
+        if isinstance(cached, int) and common_tokens:
+            entry["доля_префикса_в_кеше"] = round(cached / common_tokens, 2)
+        scenarios[name] = entry
+    print(f"[cache-test] {json.dumps(scenarios, ensure_ascii=False)}", flush=True)
+    return jsonify({"ok": True, "model": MODEL, "scenarios": scenarios}), 200, headers
 
 
 def _summary_get(sid):
