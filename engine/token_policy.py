@@ -212,7 +212,33 @@ def _brief_entity(entry, location):
         card.pop("location", None)
     if card.get("status") == card.get("life_state"):
         card.pop("status", None)
+    if card.get("life_state") == "alive":
+        card.pop("life_state", None)
     return card
+
+
+# Alpha 7.4.22: поля со значением по умолчанию в листе не пишем. Количество 1 у предмета,
+# статус scheduled у запланированного события и life_state alive у существа — уже норма:
+# движок читает отсутствие поля как это значение (item.get("quantity", 1), status из agenda
+# только scheduled, life_state по умолчанию alive). Значения, отличные от нормы, остаются.
+def compact_sheet(ctx):
+    """Копия контекста без полей-умолчаний в inventory, agenda и кратких карточках."""
+    out = dict(ctx)
+    inventory = ctx.get("inventory")
+    if isinstance(inventory, list):
+        out["inventory"] = [
+            {k: v for k, v in item.items() if not (k == "quantity" and v == 1)}
+            if isinstance(item, dict) else item
+            for item in inventory
+        ]
+    agenda = ctx.get("agenda")
+    if isinstance(agenda, list):
+        out["agenda"] = [
+            {k: v for k, v in event.items() if not (k == "status" and v == "scheduled")}
+            if isinstance(event, dict) else event
+            for event in agenda
+        ]
+    return out
 
 
 def sheet_entities(ctx, query):

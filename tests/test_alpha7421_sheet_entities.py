@@ -46,14 +46,14 @@ def test_background_entity_is_a_brief_card():
     card = _by_name(out)["Гоблин у моста"]
     assert "description" not in card and "hp" not in card
     assert card == {"id": "e1", "name": "Гоблин у моста", "kind": "creature",
-                    "location": "Лес", "life_state": "alive"}
+                    "location": "Лес"}
 
 
 def test_brief_card_drops_fields_that_repeat_the_scene():
     out = token_policy.sheet_entities(_ctx([_entity(location="Амбар")]), "осматриваюсь")
     card = _by_name(out)["Гоблин у моста"]
     assert "location" not in card and "status" not in card
-    assert card == {"id": "e1", "name": "Гоблин у моста", "kind": "creature", "life_state": "alive"}
+    assert card == {"id": "e1", "name": "Гоблин у моста", "kind": "creature"}
 
 
 def test_brief_card_keeps_a_status_that_differs_from_life_state():
@@ -115,3 +115,23 @@ def test_sheet_in_narration_has_brief_cards_for_the_background():
     assert "Подруга героя, знает про ключ." in sheet
     assert "Сторожит мост и берёт плату." not in sheet
     assert '"name": "Гоблин у моста"' in sheet
+
+
+def test_brief_card_keeps_a_non_alive_life_state():
+    out = token_policy.sheet_entities(_ctx([_entity(life_state="unconscious", status="unconscious")]), "осматриваюсь")
+    card = _by_name(out)["Гоблин у моста"]
+    assert card["life_state"] == "unconscious" and "status" not in card
+
+
+def test_compact_sheet_drops_default_quantity_and_agenda_status():
+    ctx = {"inventory": [{"id": "i1", "name": "Меч", "quantity": 1, "mechanics": {"dice": "1d8"}},
+                         {"id": "i2", "name": "Стрелы", "quantity": 7}],
+           "agenda": [{"id": "a1", "title": "Караван", "at": 5300, "status": "scheduled"},
+                      {"id": "a2", "title": "Письмо", "at": 5400, "status": "resolved"}]}
+    before = deepcopy(ctx)
+    out = token_policy.compact_sheet(ctx)
+    assert ctx == before and out is not ctx
+    assert out["inventory"][0] == {"id": "i1", "name": "Меч", "mechanics": {"dice": "1d8"}}
+    assert out["inventory"][1]["quantity"] == 7
+    assert out["agenda"][0] == {"id": "a1", "title": "Караван", "at": 5300}
+    assert out["agenda"][1]["status"] == "resolved"
