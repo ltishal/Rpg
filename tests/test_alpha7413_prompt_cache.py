@@ -103,10 +103,12 @@ def test_summary_does_not_change_the_system_block(game):
     assert "[РЕЗЮМЕ ПРОШЛОГО]" not in built[0]["content"]
     # Правила хода — сразу после постоянного блока, чтобы попадать в общий префикс.
     assert built[1]["content"].startswith(game.RULES_NOTE)
-    # Хвост: резюме, лист состояния, действие игрока.
+    # Резюме прошлого — в общем префиксе, сразу после правил и до истории окна (Alpha 7.4.23):
+    # оно меняется только на сдвиге окна, который и так обрывает кеш, а не каждый ход.
+    assert built[2]["content"].startswith("[РЕЗЮМЕ ПРОШЛОГО]")
+    # Хвост: лист состояния и действие игрока.
     assert built[-1]["role"] == "user"
     assert built[-2]["content"].startswith(game.STATE_NOTE)
-    assert built[-3]["content"].startswith("[РЕЗЮМЕ ПРОШЛОГО]")
 
 
 def test_history_window_start_holds_while_under_the_high_water_mark(game):

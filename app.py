@@ -64,7 +64,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.4.22"
+APP_REVISION = "world-alpha7.4.23"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -970,8 +970,8 @@ def _with_state_note(tail, state_notes, memory=None):
 
     Тот же порядок, что и в engine.turns.prepare_narration: мастер читает актуальные
     числа непосредственно перед ответом, а не в системном блоке наверху.
-    Резюме прошлого (memory) — отдельным system-сообщением прямо перед листом: в системном
-    блоке наверху оно менялось бы каждые несколько ходов и сбрасывало кеш префикса.
+    Резюме прошлого (memory) передаётся сюда только при создании персонажа: в рассказе оно
+    стоит в общем префиксе, сразу после правил (Alpha 7.4.23), и меняется лишь на сдвиге окна.
     """
     notes = _state_note_messages(state_notes, memory)
     if not notes:
@@ -1029,9 +1029,10 @@ def _messages_with_memory(messages, session_id, *, character_setup=False, party_
              if message.get("role") == "system"
              and not message["content"].startswith(
                  ("[РЕЗЮМЕ ПРОШЛОГО]", STATE_NOTE, STATE_NOTE_SETUP, RULES_NOTE))]
-    # Резюме прошлого раньше приклеивалось к системному блоку и менялось каждые несколько
-    # ходов — вместе с ним провайдер терял кеш всего префикса. Теперь оно в хвосте, перед
-    # листом состояния: постоянное начало сообщений остаётся байт-в-байт одинаковым.
+    # Резюме прошлого меняется только на сдвиге окна истории (_refresh_summary сворачивает
+    # ровно то, что ушло из окна), а сдвиг и так обрывает общий префикс. Поэтому его место —
+    # в общем префиксе, сразу после правил, а не в хвосте перед листом состояния: в хвосте
+    # оно платилось бы по полной цене каждый ход (Alpha 7.4.23).
     memory = None
     if summary["text"]:
         from engine.token_policy import memory_text
@@ -1051,10 +1052,15 @@ def _messages_with_memory(messages, session_id, *, character_setup=False, party_
     system += [{"role": "system", "content": "\n\n".join(rules_notes)}] if rules_notes else []
     if character_setup:
         return system + _with_state_note(dialogue[-1:], state_notes, memory)
+    # Резюме прошлого — в общем префиксе, сразу после правил и до истории окна (Alpha 7.4.23).
+    # Оно меняется только на сдвиге окна, а сдвиг и так обрывает префикс; в хвосте оно было
+    # бы свежим каждый ход — около 465 токенов, больше, чем весь последний обмен репликами.
+    if memory:
+        system = system + [{"role": "system", "content": memory}]
     # Даже для старого сохранения без резюме ближайшая проверка остаётся целиком.
     floor = max(0, min(summary["folded"], len(dialogue) - 3))
     tail = _recent_dialogue(dialogue, floor=floor)
-    notes = _state_note_messages(state_notes, memory)
+    notes = _state_note_messages(state_notes)
     key = party_id or session_id
     if STICKY_NOTES and key and tail and len(tail) == len(dialogue) - _history_start(dialogue, floor):
         head = hashlib.sha1("\x00".join(message["content"] for message in system).encode("utf-8")).hexdigest()
@@ -1077,7 +1083,7 @@ def _messages_with_memory(messages, session_id, *, character_setup=False, party_
         entries.append({"index": len(dialogue) - 1, "action": dialogue[-1]["content"],
                         "notes": [dict(message) for message in notes]})
         _last_notes_remember(key, {"head": head, "start": start, "entries": entries})
-    return system + _with_state_note(tail, state_notes, memory)
+    return system + _with_state_note(tail, state_notes)
 
 
 def _store_summary(party_id, session_id, text, folded):
