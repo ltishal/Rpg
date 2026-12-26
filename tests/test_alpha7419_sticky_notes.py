@@ -4,8 +4,10 @@
 (когда новый — его продолжение), либо только ведущий системный блок. «Сквозные
 заметки» оставляют резюме и лист прошлых ходов на их местах, а новый ход только
 дописывают в конец: [.., лист_N, действие_N, ответ_N, лист_{N+1}, действие_{N+1}].
-По умолчанию выключено (STICKY_NOTES=1 включает): замер показал, что выигрыш
-есть только при дешёвом кеше.
+С 7.4.24 включено по умолчанию (STICKY_NOTES=0 отключает): журнал 7.4.23 показал,
+что из кеша приходит только ведущий системный блок (9088 ток.), а окно истории
+(5.2–7.8 тыс. ток. за ход) платится полностью; попадание в кеш стоит 0.10 цены
+свежего входа.
 """
 
 import importlib.util
@@ -30,8 +32,7 @@ def load_app(tmp_path, sticky):
         "ACCESS_CODES": "",
         "YANDEX_API_KEY": "",
     }
-    if sticky:
-        env["STICKY_NOTES"] = "1"
+    env["STICKY_NOTES"] = "1" if sticky else "0"
     spec = importlib.util.spec_from_file_location(f"rpg_sticky_{int(sticky)}_app", ROOT / "app.py")
     mod = importlib.util.module_from_spec(spec)
     with patch.dict(os.environ, env):
@@ -118,7 +119,25 @@ def test_old_notes_dropped_when_history_window_shifts(game):
         assert requests[index][:len(requests[index - 1])] != requests[index - 1]
 
 
-def test_sticky_notes_are_off_by_default(plain_game):
+def test_sticky_notes_are_on_by_default(tmp_path):
+    """7.4.24: без переменной окружения сквозные заметки включены."""
+    env = {
+        "SAVES_DIR": str(tmp_path),
+        "OPENAI_BASE_URL": "http://invalid.invalid",
+        "OPENAI_API_KEY": "test",
+        "LLM_PROVIDER": "openai",
+        "ACCESS_CODES": "",
+        "YANDEX_API_KEY": "",
+    }
+    spec = importlib.util.spec_from_file_location("rpg_sticky_default_app", ROOT / "app.py")
+    mod = importlib.util.module_from_spec(spec)
+    with patch.dict(os.environ, env):
+        os.environ.pop("STICKY_NOTES", None)
+        spec.loader.exec_module(mod)
+    assert mod.STICKY_NOTES is True
+
+def test_sticky_notes_can_be_turned_off(plain_game):
+    """7.4.24: по умолчанию включены; STICKY_NOTES=0 возвращает обычную раскладку хвоста."""
     plain_game._LAST_NOTES.clear()
     state = hero(plain_game)
     first = request(plain_game, [], state, "шаг 0")
