@@ -433,15 +433,17 @@ def pass_mentioned(action):
     )
 
 
-def roll_initiative(state, enemies, roller=None):
+def roll_initiative(state, enemies, roller=None, *, hero_total=None):
     """Броски инициативы героя и врагов: [(id или None, сумма, имя), ...] по убыванию.
 
     Сумма героя — d20 + Ловкость, врага — d20 + боевой бонус (атака профиля минус 3).
     Один код для командного боя (/attack) и для боя из рассказа: иначе порядок ходов
     зависел бы от того, как бой начался.
+    hero_total — уже брошенный результат героя (/roll инициативы из рассказа): тогда
+    d20 за героя не бросается, а его сумма берётся из подтверждённого броска.
     """
     roller = roller or randint
-    hero = roller(1, 20) + hero_stat(state, "dex") + check_bonus(state, "dex")
+    hero = hero_total if type(hero_total) is int else roller(1, 20) + hero_stat(state, "dex") + check_bonus(state, "dex")
     initiative = [(None, hero, state.get("name") or "Герой")]
     for entity in enemies:
         bonus = max(0, profile(entity)["attack"] - 3) + check_bonus(state, "dex", entity["id"])
@@ -480,6 +482,30 @@ def narrative_combat(state, target, roller=None):
         return None
     initiative = roll_initiative(state, [target], roller)
     return {"target_id": ident, "location": location, "round": 0, "enemy_ids": [ident],
+            "initiative": [actor[0] for actor in initiative], "enemy_cooldowns": {},
+            "initiative_line": initiative_line(initiative)}
+
+
+def initiative_battle(state, enemies, *, hero_total=None, roller=None):
+    """Бой из рассказа по броску инициативы героя (/roll инициативы).
+
+    Раньше бросок инициативы из рассказа повисал в пустоте: карточка разрешалась,
+    но порядок ходов никуда не записывался и бой не заводился. Здесь сумма героя —
+    подтверждённый результат броска (hero_total), враги бросают d20 + бонус профиля.
+    Возвращает тот же combat, что start_encounter/narrative_combat, со строкой
+    инициативы для подтверждённого результата хода.
+    """
+    scene = state.get("scene") if isinstance(state.get("scene"), dict) else {}
+    location = scene.get("location")
+    roster = [entity for entity in (enemies or []) if isinstance(entity, dict)
+              and isinstance(entity.get("id"), str) and entity["id"]
+              and entity.get("kind") in ("npc", "creature")
+              and type(entity.get("hp")) is int and entity["hp"] > 0][:MAX_ENEMIES]
+    if not location or not roster:
+        return None
+    initiative = roll_initiative(state, roster, roller, hero_total=hero_total)
+    return {"target_id": roster[0]["id"], "location": location, "round": 0,
+            "enemy_ids": [entity["id"] for entity in roster],
             "initiative": [actor[0] for actor in initiative], "enemy_cooldowns": {},
             "initiative_line": initiative_line(initiative)}
 
@@ -593,6 +619,10 @@ def combat_action_resolved(previous, current, roll=None):
     либо наблюдения»). Без этой проверки болтовня в бою бесплатно откатывала перезарядки.
     """
     if not combat_context(current):
+        return False
+    check = roll.get("check") if isinstance(roll, dict) else None
+    if isinstance(check, dict) and check.get("kind") == "initiative":
+        # Бросок инициативы — ещё не ход: раунд им не открывается и не закрывается.
         return False
     if roll:
         return True

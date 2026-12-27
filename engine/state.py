@@ -26,7 +26,7 @@ from engine.combat import (
     COMBAT_PROMPT, SHOT_EVENT, announced_advantage, attack_defense, attack_target,
     bind_ranged_weapon, bounded_int,
     combat_context, enemy_turn_line, enemy_turn_update, fight_enemies,
-    hero_cover, hero_defense, narrated_attacker, narrated_ranged_check, narrated_weapon,
+    hero_cover, hero_defense, initiative_battle, narrated_attacker, narrated_ranged_check, narrated_weapon,
     narrative_combat, pass_mentioned, profile, resolve_missed_enemy_turns,
     safe_ability, situation_modifier,
 )
@@ -1046,6 +1046,11 @@ def _note_enemy_turn(merged, current, result, proposed, action):
     """
     if not fight_enemies(merged):
         return
+    resolved_check = (result or {}).get("check") if isinstance(result, dict) else None
+    if isinstance(resolved_check, dict) and resolved_check.get("kind") == "initiative":
+        # Бросок инициативы — не действие героя: очередь врага он не открывает,
+        # даже если бой заведён этим же броском.
+        return
     roster = {entity["id"] for entity in fight_enemies(merged)}
     resolved_actor = ((result or {}).get("check") or {}).get("actor_id") if isinstance(result, dict) else None
     proposed_actor = proposed.get("actor_id") if isinstance(proposed, dict) else None
@@ -1123,6 +1128,28 @@ def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, p
             if refusal:
                 merged["effect_log"].append(refusal)
         check = merged.get("pending_check")
+        # 7.4.28: подтверждённый бросок инициативы из рассказа закрепляет порядок ходов.
+        # Раньше карточка «Инициатива: /roll 1d20+2» разрешалась и исчезала: combat не
+        # заводился, сумма героя терялась, а следующий ход врага ставился в очередь.
+        if (resolved_previous and isinstance(previous_check, dict)
+                and previous_check.get("kind") == "initiative"
+                and isinstance(result, dict) and type(result.get("total")) is int
+                and not combat_context(merged)):
+            enemies = list(fight_enemies(merged))
+            bound = previous_check.get("world_target_id")
+            if isinstance(bound, str):
+                entity = next((e for e in (merged.get("world_entities") or [])
+                               if isinstance(e, dict) and e.get("id") == bound), None)
+                scene_location = world_key((merged.get("scene") or {}).get("location"))
+                if (entity is not None and entity not in enemies
+                        and entity.get("kind") in ("npc", "creature")
+                        and world_key(entity.get("location")) in ("", scene_location)
+                        and is_present(entity) and type(entity.get("hp")) is int and entity["hp"] > 0):
+                    enemies.append(entity)
+            started = initiative_battle(merged, enemies, hero_total=result["total"])
+            if started:
+                merged["combat"] = started
+                merged["effect_log"] = [*(merged.get("effect_log") or []), started["initiative_line"]]
         if (isinstance(check, dict) and check.get("kind") == "attack"
                 and check.get("world_target_id") and not combat_context(merged)):
             target = next((e for e in (merged.get("world_entities") or [])
