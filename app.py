@@ -53,7 +53,8 @@ from engine.state import (
 from engine.turns import (
     RULES_NOTE, TURN_COMPLETE, NarrationOptions, UnsignedRoll, _engine_command, commit_party_turn,
     refuse_if_closed,
-    narration_budget, prepare_narration, stage_narration, stream_narration, with_combat_header,
+    narration_budget, prepare_narration, stage_narration, stream_narration, strip_engine_tag,
+    with_combat_header,
 )
 
 from party_store import PartyConflict, PartyMissing, PartyStore
@@ -64,7 +65,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.4.25"
+APP_REVISION = "world-alpha7.4.26"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -924,6 +925,9 @@ def _dialogue_messages(messages):
         if not isinstance(message, dict) or message.get("role") not in ("user", "assistant") or not isinstance(message.get("content"), str):
             continue
         role, content = message["role"], message["content"]
+        if role == "assistant":
+            # Ответ из старой истории мог содержать скопированную моделью метку (7.4.26).
+            content = strip_engine_tag(content)
         resolution = message.get("resolution")
         if role == "assistant" and isinstance(resolution, str) and resolution:
             content += "\n[Итог движка] " + resolution[:550]
@@ -1351,7 +1355,7 @@ def _journal_turn(messages, before, after, turn_id, delta, inline_mode=False,
         return
     try:
         action = messages[-2].get("content", "") if len(messages) > 1 else ""
-        reply = messages[-1].get("content", "") if messages else ""
+        reply = strip_engine_tag(messages[-1].get("content", "")) if messages else ""
         effect, silent = _delta_effect(messages, before, after, delta)
         # The fourth outcome: fields that were accepted, merged, and moved nothing.
         refused = refused_fields(rejected)

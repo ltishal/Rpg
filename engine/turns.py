@@ -872,12 +872,28 @@ def with_combat_header(chunks, game_state):
     yield from chunks
 
 
+# ── Метка «[Итог движка]» (Alpha 7.4.26) ───────────────────────────────────────────────────────
+# Сервер сам дописывает её к прошлым ответам в запросе (app._dialogue_messages), чтобы мастер
+# видел подтверждённый результат хода. Изредка модель копирует её в собственный ответ (6 ходов
+# из 332 в журнале 7.4.25): в сохранённом ответе, окне истории и журнале её быть не должно.
+# Срезаем строку с меткой — и всё, что модель написала в ней после неё.
+ENGINE_TAG = re.compile(r"[ \t]*(?:\*{0,2}\[?Итог\s+движка\]?\*{0,2})[^\n]*")
+
+
+def strip_engine_tag(content):
+    """Убрать из ответа мастера служебную строку «[Итог движка] …», если модель её дописала."""
+    if not isinstance(content, str) or "Итог" not in content or "движка" not in content:
+        return content
+    cleaned = ENGINE_TAG.sub("", content).rstrip()
+    return cleaned if cleaned != content else content
+
+
 def stage_narration(chunks, *, party, parties, owner, request_id, action, inline_data, logger):
     parts = []
     for chunk in chunks:
         if chunk == TURN_COMPLETE and party:
             try:
-                staged_reply = {"role": "assistant", "content": "".join(parts)}
+                staged_reply = {"role": "assistant", "content": strip_engine_tag("".join(parts))}
                 if inline_data["delta"] is not None:
                     staged_reply["_state_delta"] = inline_data["delta"]
                 if inline_data.get("rejected"):
@@ -978,6 +994,9 @@ def commit_party_turn(parties, owner, party_id, revision, request_id, *,
         raise PartyConflict("Ответ мастера ещё не сохранён.")
     if draft["committed_revision"] is not None:
         return party
+    # Ответ мог прийти из старого стейджа (до 7.4.26) — чистим метку и здесь.
+    if isinstance(draft.get("reply"), dict) and isinstance(draft["reply"].get("content"), str):
+        draft["reply"] = {**draft["reply"], "content": strip_engine_tag(draft["reply"]["content"])}
     history = party["messages"] + [draft["action"], draft["reply"]]
     state = party["state"]
     delta = draft["reply"].get("_state_delta") if inline_state_enabled else None
