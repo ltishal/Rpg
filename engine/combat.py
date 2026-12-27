@@ -327,14 +327,33 @@ def fight_enemies(state):
     return hostiles_here(state)
 
 
+def battle_order(state, entities=None):
+    """id врагов в закреплённом порядке инициативы: кто ходит раньше — тот и в очереди раньше.
+
+    Порядок берётся из ``combat["initiative"]`` — его пишет бросок инициативы (/attack,
+    narrative_combat, initiative_battle). Враги, которых в сохранённом порядке нет (старые
+    сохранения, подошедшие позже), идут следом в порядке ростера. Живых и мёртвых функция
+    не фильтрует — это дело вызывающего.
+    """
+    rows = [entity for entity in (fight_enemies(state) if entities is None else entities)
+            if isinstance(entity, dict) and isinstance(entity.get("id"), str)]
+    live = [entity["id"] for entity in rows]
+    battle = state.get("combat") if isinstance(state.get("combat"), dict) else {}
+    saved = battle.get("initiative") if isinstance(battle.get("initiative"), list) else []
+    ordered = list(dict.fromkeys(ident for ident in saved if isinstance(ident, str) and ident in live))
+    return [*ordered, *(ident for ident in live if ident not in ordered)]
+
+
 def enemy_turn_update(state, *, hero_acted, enemies_acted):
     """Кто из врагов ещё не действовал после действия героя: список id для enemy_pending.
 
-    Герой сделал ход — в очередь встают все живые враги боя. Враг, который действовал
+    Герой сделал ход — в очередь встают все живые враги боя, в закреплённом порядке инициативы
+    (battle_order), а не в порядке ростера: иначе мастер отыгрывал бы их не в том порядке,
+    который только что бросил. Враг, который действовал
     (enemies_acted), из очереди выходит. Погибшие и ушедшие из боя в очередь не попадают
     и из неё выбывают.
     """
-    live = [entity["id"] for entity in fight_enemies(state)]
+    live = battle_order(state)
     pending = state.get("enemy_pending")
     pending = [ident for ident in pending if ident in live] if isinstance(pending, list) else []
     if hero_acted:
@@ -343,12 +362,17 @@ def enemy_turn_update(state, *, hero_acted, enemies_acted):
 
 
 def pending_enemies(state):
-    """Враги, которые ещё не действовали после действия героя: [{id, name}] в порядке боя."""
+    """Враги, которые ещё не действовали после действия героя: [{id, name}] в порядке боя.
+
+    Порядок боя — закреплённая инициатива (battle_order), а без неё — порядок ростера.
+    """
     pending = state.get("enemy_pending")
     if not isinstance(pending, list):
         return []
-    return [{"id": entity["id"], "name": entity.get("name") or "Противник"}
-            for entity in fight_enemies(state) if entity["id"] in pending]
+    rows = fight_enemies(state)
+    roster = {entity["id"]: entity for entity in rows}
+    return [{"id": ident, "name": roster[ident].get("name") or "Противник"}
+            for ident in battle_order(state, rows) if ident in pending]
 
 
 def enemy_turn_line(state):

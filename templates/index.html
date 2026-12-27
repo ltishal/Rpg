@@ -1259,6 +1259,21 @@ function renderStatus() {
     }).join('');
   })();
 
+  // 7.4.29: порядок ходов по броску инициативы — тем же списком, каким ходят враги в движке.
+  const initiativeChip = (() => {
+    const order = Array.isArray(state.combat?.initiative) ? state.combat.initiative : [];
+    if (!order.length) return '';
+    const entities = Array.isArray(state.world_entities) ? state.world_entities : [];
+    const names = order.map(id => {
+      if (id === null) return state.name || 'Герой';
+      const entity = entities.find(e => e && e.id === id);
+      if (!entity || (Number.isInteger(entity.hp) && entity.hp <= 0)) return null;
+      return entity.name || 'Противник';
+    }).filter(Boolean);
+    if (!names.length) return '';
+    return `<span class="status-chip" title="Порядок ходов по броску инициативы">🎲 ${names.map((name, i) => (i ? '→ ' : '') + esc(name)).join(' ')}</span>`;
+  })();
+
   statusEl.innerHTML = `
     <div class="status-top">
       <div class="identity">
@@ -1280,6 +1295,7 @@ function renderStatus() {
       ${Array.isArray(state.active_effects)&&state.active_effects.length ? '<span class="status-chip">✨ Эффекты: '+state.active_effects.length+'</span>' : ''}
       ${Number.isInteger(state.mana)&&Number.isInteger(state.max_mana) ? '<span class="status-chip">Мана: '+state.mana+'/'+state.max_mana+'</span>' : ''}
       ${state.combat?.round ? '<span class="status-chip">⚔ Раунд '+esc(state.combat.round)+'</span>' : ''}
+      ${initiativeChip}
     </div>
     <div class="status-row"><span style="color:#d45a5a;font-size:11px;width:20px">HP</span>
       <div class="bar-wrap"><div class="bar-fill bar-hp" style="width:${hpPct}%"></div></div>
