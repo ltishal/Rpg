@@ -1245,8 +1245,11 @@ function renderStatus() {
     if (!battle) return '';
     const roster = Array.isArray(battle.enemy_ids) && battle.enemy_ids.length
       ? battle.enemy_ids : battle.target_id ? [battle.target_id] : [];
+    // 7.4.30: враги в панели — в порядке ходов по инициативе, как и в бою.
+    const initiative = Array.isArray(battle.initiative) ? battle.initiative : [];
+    const order = [...new Set([...initiative.filter(id => roster.includes(id)), ...roster])];
     const entities = Array.isArray(state.world_entities) ? state.world_entities : [];
-    return roster.map(id => entities.find(entity => entity && entity.id === id)).filter(Boolean).map(entity => {
+    return order.map(id => entities.find(entity => entity && entity.id === id)).filter(Boolean).map(entity => {
       const hp = Number.isInteger(entity.hp) ? entity.hp : 0;
       const max = Number.isInteger(entity.max_hp) && entity.max_hp > 0 && entity.max_hp >= hp ? entity.max_hp : Math.max(hp, 1);
       const pct = Math.max(0, Math.min(100, Math.round(hp * 100 / max)));
@@ -3270,7 +3273,9 @@ document.getElementById('quick-attack').onclick = () => {
   const battle = state?.combat;
   const location = state?.scene?.location || '';
   const entities = state?.world_entities || [];
-  const roster = Array.isArray(battle?.enemy_ids) ? battle.enemy_ids : battle?.target_id ? [battle.target_id] : [];
+  const rawRoster = Array.isArray(battle?.enemy_ids) ? battle.enemy_ids : battle?.target_id ? [battle.target_id] : [];
+  const initiative = Array.isArray(battle?.initiative) ? battle.initiative : [];
+  const roster = [...new Set([...initiative.filter(id => rawRoster.includes(id)), ...rawRoster])];
   const targets = roster.length
     ? roster.map(id => entities.find(entity => entity.id === id)).filter(Boolean)
     : entities.filter(entity => location && entity.location === location

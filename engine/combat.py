@@ -253,14 +253,26 @@ MAX_ENEMIES = 8
 
 
 def encounter_roster(state, battle):
-    """Resolve stable roster IDs against the current world records."""
+    """Resolve stable roster IDs against the current world records, in battle order.
+
+    7.4.30: участники боя идут в порядке закреплённой инициативы (``battle["initiative"]``),
+    а не в порядке, в каком они попали в ``enemy_ids``. На этом порядке стоят статус боя,
+    список врагов в контексте мастера, заголовок HP и меню цели — и он должен совпадать
+    с порядком ходов. Враги, которых в сохранённой инициативе нет (старые сохранения,
+    подошедшие позже), идут следом в порядке ростера.
+    """
     roster = battle.get("enemy_ids")
     if not isinstance(roster, list):
         roster = [battle.get("target_id")]
     local = {entity["id"]: entity for entity in records(state)
              if entity.get("kind") in ("npc", "creature")}
-    return [local[ident] for ident in dict.fromkeys(
+    present = [local[ident] for ident in dict.fromkeys(
         ident for ident in roster[:MAX_ENEMIES] if isinstance(ident, str)) if ident in local]
+    saved = battle.get("initiative") if isinstance(battle.get("initiative"), list) else []
+    ordered = list(dict.fromkeys(ident for ident in saved if isinstance(ident, str)))
+    by_id = {entity["id"]: entity for entity in present}
+    return [*[by_id[ident] for ident in ordered if ident in by_id],
+            *(entity for entity in present if entity["id"] not in ordered)]
 
 
 def combatant_available(entity, location):
