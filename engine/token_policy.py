@@ -222,8 +222,30 @@ def _brief_entity(entry, location):
 # статус scheduled у запланированного события и life_state alive у существа — уже норма:
 # движок читает отсутствие поля как это значение (item.get("quantity", 1), status из agenda
 # только scheduled, life_state по умолчанию alive). Значения, отличные от нормы, остаются.
+# Alpha 7.4.27: срез листа — facts и world_entities не повторяют сцену и значения по умолчанию.
+# Поля без значения (None) не пишем; location, совпадающий с местом сцены, — не пишем
+# (так же, как в _brief_entity); status confirmed — не пишем (см. STATE_NOTE: нет status — значит confirmed);
+# kind npc_action уже виден из префикса id «npc-action:».
+def _compact_fact(entry, location):
+    card = {k: v for k, v in entry.items() if v is not None}
+    if location and _entity_key(card.get("location")) == location:
+        card.pop("location", None)
+    if card.get("status") == "confirmed":
+        card.pop("status", None)
+    if card.get("kind") == "npc_action" and str(card.get("id", "")).startswith("npc-action:"):
+        card.pop("kind", None)
+    return card
+
+
+def _compact_entity(entry):
+    card = {k: v for k, v in entry.items() if v is not None}
+    if card.get("status") == "confirmed":
+        card.pop("status", None)
+    return card
+
+
 def compact_sheet(ctx):
-    """Копия контекста без полей-умолчаний в inventory, agenda и кратких карточках."""
+    """Копия контекста без полей-умолчаний в inventory, agenda и кратких карточках, а также в facts и world_entities."""
     out = dict(ctx)
     inventory = ctx.get("inventory")
     if isinstance(inventory, list):
@@ -239,6 +261,16 @@ def compact_sheet(ctx):
             if isinstance(event, dict) else event
             for event in agenda
         ]
+    scene = ctx.get("scene") if isinstance(ctx.get("scene"), dict) else {}
+    location = _entity_key(scene.get("location"))
+    facts = ctx.get("facts")
+    if isinstance(facts, list):
+        out["facts"] = [_compact_fact(entry, location) if isinstance(entry, dict) else entry
+                        for entry in facts]
+    entities = ctx.get("world_entities")
+    if isinstance(entities, list):
+        out["world_entities"] = [_compact_entity(entry) if isinstance(entry, dict) else entry
+                                 for entry in entities]
     return out
 
 
