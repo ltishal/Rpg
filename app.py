@@ -65,7 +65,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.4.31"
+APP_REVISION = "world-alpha7.4.33"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -1865,7 +1865,8 @@ def api_chat():
     narration_limit = NARRATION_SETUP_TOKENS if setup_turn else narration_budget(str(action.get("content", "")), NARRATION_MAX_TOKENS)
     if inline_enabled:
         from engine.token_policy import budget
-        narration_limit = budget(token_diag.get("mode"), narration_limit) + INLINE_STATE_EXTRA_TOKENS
+        # Alpha 7.4.32: липкий режим правил не растягивает ответ — потолок длины по намерению хода.
+        narration_limit = budget(token_diag.get("intent") or token_diag.get("mode"), narration_limit) + INLINE_STATE_EXTRA_TOKENS
     inline_data = {"delta": None}
 
     options = NarrationOptions(
@@ -1879,7 +1880,7 @@ def api_chat():
         inline_data=inline_data, options=options, semaphore=LLM_SEM, check_presence=_check_presence,
         finish_presence=_finish_chat_presence, start_completion=_start_completion, start_stream=_start_stream,
         record_usage=lambda *a, **kw: TOKEN_USAGE.record(
-            *a, **kw, scene_type="setup" if setup_turn else token_diag.get("mode"), sheet_diag=sheet_diag),
+            *a, **kw, scene_type="setup" if setup_turn else (token_diag.get("intent") or token_diag.get("mode")), sheet_diag=sheet_diag),
         reasoning_state=_REASONING_STATE, logger=app.logger,
         error_hint=_error_hint, short_error=_short_error,
     )

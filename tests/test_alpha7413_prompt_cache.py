@@ -86,9 +86,12 @@ def test_system_block_is_identical_across_modes(game):
     # Режимные правила и добавки — в хвосте, а не в постоянном блоке.
     assert COMBAT_PROMPT not in quiet[0]["content"]
     assert QUIET_RULE not in quiet[0]["content"]
-    assert QUIET_RULE in tail_message(quiet, game.RULES_NOTE)
-    assert COMBAT_PROMPT not in tail_message(quiet, game.RULES_NOTE)
-    assert COMBAT_PROMPT in tail_message(fight, game.RULES_NOTE)
+    # Alpha 7.4.33: «ПРАВИЛА ЭТОГО ХОДА» одинаковы на всех ходах. Блок лежит в общем префиксе,
+    # поэтому тихий ход получает тот же набор, что и бой: смена набора рвала кеш и заново
+    # оплачивала окно истории.
+    assert tail_message(quiet, game.RULES_NOTE) == tail_message(fight, game.RULES_NOTE)
+    assert COMBAT_PROMPT in tail_message(quiet, game.RULES_NOTE)
+    assert QUIET_RULE not in tail_message(quiet, game.RULES_NOTE)
     assert QUIET_RULE not in tail_message(fight, game.RULES_NOTE)
 
 
@@ -182,7 +185,8 @@ def test_length_rule_is_cached_with_the_rules_not_in_the_sheet(game):
     quiet_rules = tail_message(quiet, game.RULES_NOTE)
     fight_rules = tail_message(fight, game.RULES_NOTE)
     assert LENGTH_NOTE in quiet_rules and LENGTH_NOTE in fight_rules
-    assert quiet_rules.split(LENGTH_NOTE)[0] != fight_rules.split(LENGTH_NOTE)[0]
+    # Alpha 7.4.33: блок правил одинаков на всех ходах — он в общем префиксе.
+    assert quiet_rules == fight_rules
     for messages in (quiet, fight):
         sheet = tail_message(messages, game.STATE_NOTE)
         assert LENGTH_NOTE not in sheet

@@ -96,9 +96,11 @@ def test_old_notes_dropped_when_head_changes(game):
     first = request(game, [], state, "Осматриваюсь")
     dialogue = [{"role": "user", "content": "Осматриваюсь"},
                 {"role": "assistant", "content": "Ответ мастера. " * 20}]
-    # Тихий ход сменил режим правил — системный блок другой, старые заметки не вставляются.
-    second = request(game, dialogue, state, "Атакую гоблина")
-    assert second[1]["content"] != first[1]["content"]
+    # Alpha 7.4.33: режим хода больше не меняет блок правил, поэтому head меняет постоянный
+    # блок — здесь режим истории. Старые заметки тогда не вставляются.
+    other = {**state, "story_mode": "light"}
+    second = request(game, dialogue, other, "Атакую гоблина")
+    assert second[0]["content"] != first[0]["content"]
     assert len(state_notes(second, game)) == 1
     assert second[:len(first)] != first
 

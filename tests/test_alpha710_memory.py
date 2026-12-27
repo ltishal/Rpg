@@ -1,6 +1,5 @@
 """Regression and save compatibility tests for associative recall."""
 from copy import deepcopy
-from unittest.mock import patch
 
 import pytest
 
@@ -123,15 +122,21 @@ def test_risk_blocks_shortcut(field):
     assert not quiet_turn("Осматриваюсь", {"hp": 5, "max_hp": 5, field: [1]})
 
 
-def test_quiet_budget_and_reversible_flags():
+def test_quiet_turn_keeps_the_full_rules_block():
+    """Alpha 7.4.33: «ПРАВИЛА ЭТОГО ХОДА» больше не зависят от режима хода.
+
+    Блок лежит в общем префиксе запроса (7.4.13), поэтому облегчённый набор для тихого
+    хода рвал кеш и заново оплачивал окно истории. Режим теперь меняет только лист и бюджет.
+    """
     s = campaign()
-    short = prepare("Осматриваюсь", s)
-    assert QUIET_RULE in prompt_text(short)
-    assert turns.PROTOCOL_PROMPT in prompt_text(short)
-    with patch.object(turns, "ADAPTIVE_RULES", False), patch.object(turns, "ASSOCIATIVE_MEMORY", False):
-        full = prepare("Осматриваюсь", s)
-    assert len(prompt_text(short)) + 8000 < len(prompt_text(full))
-    assert QUIET_RULE not in prompt_text(full)
+    rules = lambda messages: [m["content"] for m in messages if m["role"] == "system"
+                              and m["content"].startswith(turns.RULES_NOTE)][0]
+    quiet = prepare("Осматриваюсь", s)
+    fight = prepare("Атакую орка.", s)
+    assert rules(quiet) == rules(fight)
+    assert QUIET_RULE not in rules(quiet)
+    assert turns.COMBAT_PROMPT in rules(quiet)
+    assert turns.PROTOCOL_PROMPT in prompt_text(quiet)
 
 
 def test_sqlite_reload_transfer_and_revision(tmp_path):

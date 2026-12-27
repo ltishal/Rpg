@@ -91,6 +91,25 @@ def plan(query, ctx, inline, adaptive, profile=PROFILE):
     )
 
 
+QUIET_MODES = ("observe", "talk", "quest")
+
+
+def sticky(mode, previous_query, ctx, inline, adaptive, profile=PROFILE):
+    """Alpha 7.4.32: одиночный тихий ход не переключает блок правил.
+
+    «ПРАВИЛА ЭТОГО ХОДА» лежат в общем префиксе запроса (7.4.13), поэтому
+    смена режима обрывает кеш провайдера и заново оплачивает окно истории.
+    Тихий ход после обычного остаётся на полном наборе (он надмножество),
+    а облегчённые правила включаются только со второго тихого хода подряд.
+    """
+    if mode not in QUIET_MODES or not previous_query:
+        return mode
+    if not inline or not adaptive or profile == "legacy":
+        return mode
+    previous = plan(str(previous_query), ctx, inline, adaptive, profile)
+    return mode if previous in QUIET_MODES else "full"
+
+
 def instructions(source, mode):
     rules = split_rules(source)
     if mode == "legacy":

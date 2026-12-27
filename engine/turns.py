@@ -57,6 +57,12 @@ from time import perf_counter
 
 ASSOCIATIVE_MEMORY = os.getenv("ASSOCIATIVE_MEMORY", "1") != "0"
 ADAPTIVE_RULES = os.getenv("ADAPTIVE_RULES", "1") != "0"
+# Alpha 7.4.32: облегчённые правила — только со второго тихого хода подряд, чтобы
+# одиночный «осматриваюсь» не переключал блок правил и не рвал кеш префикса.
+STICKY_RULES = os.getenv("STICKY_RULES", "1") != "0"
+# Alpha 7.4.33: «ПРАВИЛА ЭТОГО ХОДА» одинаковы на каждом ходу. Режим хода (лист, бюджет ответа)
+# остаётся, но текст блока правил от него больше не зависит — иначе смена режима рвёт общий префикс.
+CONSTANT_RULES = os.getenv("CONSTANT_RULES", "1") != "0"
 # Заголовок отдельного system-сообщения с правилами хода. app._messages_with_memory узнаёт
 # его по этому префиксу и ставит сразу после постоянного блока: пока режим не меняется,
 # этот кусок — общий префикс соседних ходов, и провайдер отдаёт его из кеша.
@@ -611,9 +617,28 @@ def prepare_narration(messages, game_state, action, check, result, *,
                  "Не придумывай отдельную механику чара — она уже входит в урон.")
     inline_enabled = bool(party and not setup_turn and next_upgrade_level is None and inline_state_enabled)
     mode = token_policy.plan(query, state_context, inline_enabled, ADAPTIVE_RULES)
+    intent_mode = mode
+    if STICKY_RULES:
+        # Блок правил живёт в общем префиксе запроса: переключаем его только на
+        # установившемся режиме, а одиночный тихий ход после обычного идёт с полным
+        # набором правил (он надмножество) и не обрывает кеш окна истории.
+        previous_action = next(
+            (message.get("content") for message in reversed(messages[:-1])
+             if isinstance(message, dict) and message.get("role") == "user"
+             and isinstance(message.get("content"), str)),
+            "",
+        )
+        mode = token_policy.sticky(mode, previous_action, state_context, inline_enabled, ADAPTIVE_RULES)
     if token_diag is not None:
         token_diag["mode"] = mode
-    if mode in ("observe", "talk"):
+        token_diag["intent"] = intent_mode
+    # Alpha 7.4.33: блок правил больше не выбирается по режиму хода. Он лежит в общем префиксе
+    # (7.4.13), поэтому каждая смена «полный ↔ тихий» обрывала кеш и заново оплачивала окно
+    # истории (замер по сборщику хода: 47 192 против 41 067 за 21 ход, кеш 0.1x).
+    rules_mode = "full" if CONSTANT_RULES and mode != "legacy" else mode
+    if token_diag is not None:
+        token_diag["rules"] = rules_mode
+    if rules_mode in ("observe", "talk"):
         turn_rule = ("Подтверждённые действия NPC в facts остаются в силе даже при отрицании. "
                      "Сверяй предметы с inventory. Учитывай обещания и их сроки. "
                      "Не возвращай игрока к уже проверенным местам без причины. "
@@ -638,14 +663,16 @@ def prepare_narration(messages, game_state, action, check, result, *,
     # одинаковым, и провайдер отдаёт его из кеша (см. engine.token_policy).
     tail_rules = ""
     if inline_enabled:
-        tail_rules += token_policy.instructions(STATE_EXTRACT_PROMPT, mode)
-        if mode in ("observe", "talk", "quest") or (mode == "legacy" and ADAPTIVE_RULES and quiet_turn(query, state_context)):
+        tail_rules += token_policy.instructions(STATE_EXTRACT_PROMPT, rules_mode)
+        if rules_mode in ("observe", "talk", "quest") or (rules_mode == "legacy" and ADAPTIVE_RULES and quiet_turn(query, state_context)):
             tail_rules += QUIET_RULE
         else:
             tail_rules += (EFFECT_PROMPT + COMBAT_PROMPT + DEATH_PROMPT + CHOICE_PROMPT
                            + TRADE_PROMPT + CONSTRUCTOR_PROMPT)
-    if ASSOCIATIVE_MEMORY and not setup_turn and any(
-            state_context.get(k) for k in ("facts", "journal", "world_entities")):
+    # Alpha 7.4.33: правило памяти — часть постоянного блока, а не награда за первую запись в состояние.
+    # Раньше оно подключалось только при непустых facts/journal/world_entities: первый факт менял
+    # блок правил и обрывал общий префикс ровно на том ходу, где он и так самый дорогой.
+    if ASSOCIATIVE_MEMORY and not setup_turn:
         tail_rules += MEMORY_RULE
     messages = messages[:-1] + [{
         "role": "system",
