@@ -1,7 +1,7 @@
 """Alpha 7.4.30: список врагов боя — в порядке ходов, а не в порядке попадания в бой.
 
 7.4.29 закрепила инициативу за очередью хода врага (enemy_pending), но статус боя,
-контекст мастера (combat.enemies, hostiles, hostiles_line), заголовок HP и меню цели
+контекст мастера (combat.enemies, combat.order), заголовок HP и меню цели
 продолжали перечислять врагов в порядке enemy_ids — то есть в порядке ростера.
 Теперь encounter_roster сортирует участников по combat["initiative"]: кто ходит раньше,
 тот и выше в списке. Враги, которых в сохранённой инициативе нет (старые сохранения,
@@ -92,14 +92,15 @@ class RosterOrderTest(unittest.TestCase):
         header = combat_hp_header(state)
         self.assertLess(header.index(ARCHER), header.index(WARRIOR))
 
-    def test_master_context_lists_enemies_and_hostiles_in_initiative_order(self):
+    def test_master_context_lists_enemies_in_initiative_order(self):
         state = state_with(combat=battle())
         context = context_of(state)
         self.assertEqual([row["id"] for row in context["combat"]["enemies"]], ["w2", "w1"])
         self.assertEqual(context["combat"]["order"], [ARCHER, HERO, WARRIOR])
-        self.assertEqual([row["id"] for row in context["hostiles"]], ["w2", "w1"])
-        line = context["hostiles_line"]
-        self.assertLess(line.index(f"«{ARCHER}»"), line.index(f"«{WARRIOR}»"))
+        # Alpha 7.4.31: hostiles/hostiles_line в бою убраны как дубль combat.enemies —
+        # порядок врагов в контексте задаёт один список.
+        self.assertNotIn("hostiles", context)
+        self.assertNotIn("hostiles_line", context)
 
     def test_dead_enemy_is_still_listed_but_after_the_living(self):
         state = state_with(entities=[warrior(), archer(hp=0, life_state="defeated")], combat=battle())

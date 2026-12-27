@@ -497,7 +497,10 @@ def prepare_narration(messages, game_state, action, check, result, *,
             state_context["combat"].update(order)
     if pending := pending_enemies(game_state):
         state_context["pending_enemies"] = pending
-    if hostiles := hostiles_in_scene(game_state):
+    # Alpha 7.4.31: в бою живые враги уже перечислены в combat.enemies — hostiles и
+    # hostiles_line повторяли те же имена и HP ещё дважды в каждом листе. Вне боя
+    # combat.enemies нет, и hostiles остаётся: там это единственный список врагов рядом.
+    if not battle and (hostiles := hostiles_in_scene(game_state)):
         state_context["hostiles"] = hostiles
         state_context["hostiles_line"] = scene_threat_line(game_state)
     if pass_mentioned(query) and combat_context(game_state):

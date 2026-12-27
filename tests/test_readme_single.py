@@ -1,7 +1,7 @@
 """Один README: заметки о выпусках — только в README.txt, не россыпью файлов.
 
-С 2026-12-19 весь выпускной дневник сведён в корневой README.txt (42 раздела,
-от 7.3.0 до 5.9.0). Тест стережёт правило: в корне нет README-alpha*,
+С 2026-12-19 весь выпускной дневник сведён в корневой README.txt (74 раздела,
+от 7.4.31 до 5.9.0). Тест стережёт правило: в корне нет README-alpha*,
 README-FULL-PROJECT* и RELEASE-alpha*, а README.txt читается и содержит шапку,
 правило ведения и оглавление. tools/agent/README.md — не выпускная заметка,
 это документация подпапки агента, на неё ссылается workflow.
@@ -35,8 +35,18 @@ class ReadmeSingleFile(unittest.TestCase):
         text = README.read_text(encoding="utf-8")
         heads = SECTION.findall(text)
         self.assertGreaterEqual(len(heads), 30)
-        self.assertTrue(heads[0].startswith("Alpha 7.4.13"))
+        self.assertTrue(heads[0].startswith("Alpha 7.4.31"))
         self.assertTrue(heads[-1].startswith("Alpha 5.9.0"))
+
+    def test_toc_lists_every_section(self):
+        text = README.read_text(encoding="utf-8")
+        toc = re.search(r"\u041e\u0433\u043b\u0430\u0432\u043b\u0435\u043d\u0438\u0435\n-+\n(.*?)\n\n\n", text, re.S)
+        self.assertIsNotNone(toc, "оглавление не найдено")
+        # 6.1 — старый двухчастный номер: в заголовке он без третьей части.
+        listed = re.findall(r"^  Alpha (\d+(?:\.\d+)+)", toc.group(1), re.M)
+        heads = re.findall(r"^Alpha (\d+(?:\.\d+)+)", "\n".join(SECTION.findall(text)), re.M)
+        self.assertEqual(listed, heads)
+        self.assertEqual(len(listed), len(SECTION.findall(text)))
 
     def test_agent_readme_is_not_a_release_note(self):
         self.assertTrue((ROOT / "tools" / "agent" / "README.md").is_file())
