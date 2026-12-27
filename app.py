@@ -64,7 +64,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.4.24"
+APP_REVISION = "world-alpha7.4.25"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -592,7 +592,12 @@ HISTORY_BATCH = 4
 # Верхняя граница окна истории. Пока окно не переросло её, начало окна стоит на месте
 # и префикс запроса (постоянный блок + правила + история) целиком совпадает с прошлым
 # ходом — провайдер отдаёт его из кеша. Отступ только на переполнении.
-HISTORY_HIGH_CHARS = max(RECENT_HISTORY_CHARS, int(os.getenv("HISTORY_HIGH_CHARS", str(RECENT_HISTORY_CHARS * 4))))
+HISTORY_HIGH_CHARS = max(RECENT_HISTORY_CHARS, int(os.getenv("HISTORY_HIGH_CHARS", str(RECENT_HISTORY_CHARS * 8))))
+# Alpha 7.4.25: верхняя граница вдвое выше (4 → 8 × RECENT_HISTORY_CHARS, 9600 → 19200 симв.).
+# Журнал 7.4.24 (gpt-6-luna, 7 ходов): сброс окна раз в ~5 ходов стоит 0.228–0.252 $ против
+# 0.121–0.152 $ на тёплом ходу; лишние закэшированные токены стоят 1.43 $/М, поэтому средняя
+# цена хода не меняется, а дорогих холодных ходов становится вдвое меньше (раз в ~9–10 ходов).
+# Пик входа растёт с ~28 до ~46 тыс. токенов. Откат без правок кода: HISTORY_HIGH_CHARS=9600.
 SUMMARY_INPUT_CHARS = max(600, int(os.getenv("SUMMARY_INPUT_CHARS", "1800")))
 SUMMARY_MAX_TOKENS = max(128, int(os.getenv("SUMMARY_MAX_TOKENS", "400")))
 SUMMARY_MAX_SESSIONS = int(os.getenv("SUMMARY_MAX_SESSIONS", "128"))
@@ -629,6 +634,16 @@ def _common_prefix_chars(left, right):
 def _rough_tokens(chars):
     # Грубая оценка для лога: русский текст — около 3.6 символа на токен.
     return int(chars / 3.6)
+
+
+def _sheet_diag_text(token_diag):
+    """Alpha 7.4.25: лист состояния по ключам одной строкой — для лога и /admin/tokens."""
+    sizes = token_diag.get("sheet") or []
+    if not sizes:
+        return None
+    total = token_diag.get("sheet_total") or sum(chars for _, chars in sizes)
+    parts = " · ".join(f"{key} {chars}" for key, chars in sizes)
+    return f"лист {total} симв (~{_rough_tokens(total)} ток): {parts}"
 
 
 def _prefix_probe(messages, key, *, folded, start, mode=None, setup=False):
@@ -1821,6 +1836,9 @@ def api_chat():
     except ValueError as exc:
         return jsonify({"error": str(exc), "code": "action_invalid"}), 400
     turn_id = request_id or uuid4().hex
+    sheet_diag = _sheet_diag_text(token_diag)
+    if sheet_diag:
+        print(f"[sheet] {turn_id[:8]} mode={token_diag.get('mode')} {sheet_diag}", flush=True)
     session_id = _header_token("X-Session-Id", 64)
     full_dialogue = _dialogue_messages(messages)
     messages = _messages_with_memory(
@@ -1857,7 +1875,8 @@ def api_chat():
         inline_data=inline_data, options=options, semaphore=LLM_SEM, check_presence=_check_presence,
         finish_presence=_finish_chat_presence, start_completion=_start_completion, start_stream=_start_stream,
         record_usage=lambda *a, **kw: TOKEN_USAGE.record(
-            *a, **kw, scene_type="setup" if setup_turn else token_diag.get("mode")), reasoning_state=_REASONING_STATE, logger=app.logger,
+            *a, **kw, scene_type="setup" if setup_turn else token_diag.get("mode"), sheet_diag=sheet_diag),
+        reasoning_state=_REASONING_STATE, logger=app.logger,
         error_hint=_error_hint, short_error=_short_error,
     )
     chunks = with_combat_header(chunks, game_state)

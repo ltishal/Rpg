@@ -131,7 +131,7 @@ def test_history_window_trim_lands_on_batch_boundary(game):
                  "content": f"сообщение {i} " + "х" * 180}
                 for i in range(n)]
 
-    full = dialogue(80)  # ~16 000 символов — больше HISTORY_HIGH_CHARS
+    full = dialogue(2 * (game.HISTORY_HIGH_CHARS // 190 + 2))  # вдвое больше HISTORY_HIGH_CHARS
     tail = game._recent_dialogue(full)
     start = [m["content"] for m in full].index(tail[0]["content"])
     assert start % game.HISTORY_BATCH == 0

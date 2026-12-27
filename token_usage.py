@@ -70,7 +70,8 @@ class TokenUsage:
             # Existing databases predate latency tracking; add it in place.
             columns = {row[1] for row in db.execute("PRAGMA table_info(model_usage)")}
             for name, kind in (("latency_ms", "INTEGER"), ("cached_tokens", "INTEGER"),
-                               ("thinking_tokens", "INTEGER"), ("scene_type", "TEXT")):
+                               ("thinking_tokens", "INTEGER"), ("scene_type", "TEXT"),
+                               ("sheet_diag", "TEXT")):
                 if name not in columns:
                     try:
                         db.execute(f"ALTER TABLE model_usage ADD COLUMN {name} {kind}")
@@ -84,7 +85,7 @@ class TokenUsage:
             raise
         return db
 
-    def record(self, turn_id, stage, model, usage, latency_ms=None, *, scene_type=None):
+    def record(self, turn_id, stage, model, usage, latency_ms=None, *, scene_type=None, sheet_diag=None):
         counts = tuple(getattr(usage, field, None) for field in
                        ("prompt_tokens", "completion_tokens", "total_tokens"))
         if not all(isinstance(value, int) and value >= 0 for value in counts):
@@ -94,12 +95,13 @@ class TokenUsage:
                 db.execute("""
                     INSERT INTO model_usage
                       (turn_id, recorded_at, stage, model, input_tokens, output_tokens,
-                       total_tokens, latency_ms, cached_tokens, thinking_tokens, scene_type)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       total_tokens, latency_ms, cached_tokens, thinking_tokens, scene_type, sheet_diag)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (turn_id, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
                       stage, model, *counts, latency_ms,
                       _detail(usage, "prompt_tokens_details", "cached_tokens", counts[0]),
-                      _detail(usage, "completion_tokens_details", "reasoning_tokens", counts[1]), scene_type))
+                      _detail(usage, "completion_tokens_details", "reasoning_tokens", counts[1]), scene_type,
+                      sheet_diag))
         except sqlite3.Error:
             current_app.logger.exception("Не удалось записать расход токенов")
 

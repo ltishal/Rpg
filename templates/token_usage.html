@@ -89,6 +89,7 @@
                     {% if call.cached_tokens is not none %}из кеша {{ call.cached_tokens }} · {% endif %}
                     {% if call.thinking_tokens is not none %}рассуждения {{ call.thinking_tokens }} · {% endif %}
                     {% if call.total_tokens is none %}Расход неизвестен{% else %}{{ call.input_tokens }} вх. + {{ call.output_tokens }} вых. · {{ call.total_tokens }} всего{% endif %}
+                    {% if call.sheet_diag %}<br>{{ call.sheet_diag }}{% endif %}
                   </li>
                   {% endfor %}
                 </ul>

@@ -1,5 +1,6 @@
 """Pure prompt projections. Never modify a save, an outcome or the player's text."""
 
+import json
 import os
 import re
 from functools import lru_cache
@@ -239,6 +240,23 @@ def compact_sheet(ctx):
             for event in agenda
         ]
     return out
+
+
+def sheet_sizes(ctx, limit=10):
+    """Alpha 7.4.25: сколько символов занимает каждый ключ листа состояния — от большего к меньшему.
+
+    Только чтение, только для диагностики ([sheet] в логе и /admin/tokens). Модель этого не видит:
+    размеры считаются по тому же projected, что уходит в запрос.
+    """
+    sizes = []
+    for key, value in ctx.items():
+        try:
+            chars = len(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+        except (TypeError, ValueError):
+            chars = len(str(value))
+        sizes.append((key, chars))
+    sizes.sort(key=lambda item: item[1], reverse=True)
+    return sizes[:limit]
 
 
 def sheet_entities(ctx, query):

@@ -619,6 +619,11 @@ def prepare_narration(messages, game_state, action, check, result, *,
     projected = token_policy.projection(state_context, mode, query)
     projected = token_policy.sheet_entities(projected, query)
     projected = token_policy.compact_sheet(projected)
+    if token_diag is not None:
+        # Alpha 7.4.25: из чего складывается лист — длина JSON каждого ключа верхнего уровня.
+        token_diag["sheet"] = token_policy.sheet_sizes(projected)
+        token_diag["sheet_total"] = len(json.dumps(
+            projected, ensure_ascii=False, separators=(",", ": ") if mode != "legacy" else None))
     length_note = "" if setup_turn else "\n\n" + turn_rule + "\n\n" + LENGTH_NOTE
     state_note = STATE_NOTE_SETUP if setup_turn else STATE_NOTE
     # Лист состояния — последним перед действием игрока. Раньше он стоял вторым сообщением,
