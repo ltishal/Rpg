@@ -319,10 +319,11 @@ class ServiceRoutesTest(unittest.TestCase):
 class CiGuardsTest(unittest.TestCase):
     """То, что 6.4.6 добавил в CI, действительно лежит в файлах, а не только в отчёте."""
 
-    def test_coverage_threshold_is_eighty(self):
+    def test_coverage_threshold_is_eighty_five(self):
+        # Alpha 7.5.2: планка поднята 80 -> 85 после добора тестов (замер 88%).
         text = (ROOT / ".coveragerc").read_text(encoding="utf-8")
         self.assertIn("branch = True", text)
-        self.assertRegex(text, r"fail_under\s*=\s*80")
+        self.assertRegex(text, r"fail_under\s*=\s*85")
 
     def test_workflow_runs_linter_and_eval(self):
         text = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")

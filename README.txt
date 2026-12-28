@@ -16,10 +16,11 @@
 2026-12-28 — выпуском 7.4.35 (APP_REVISION = "world-alpha7.4.35").
 2026-12-28 — выпуском 7.5.0 (APP_REVISION = "world-alpha7.5.0").
 2026-12-28 — выпуском 7.5.1 (APP_REVISION = "world-alpha7.5.1").
+2026-12-28 — выпуском 7.5.2 (APP_REVISION = "world-alpha7.5.2").
 Здесь в одном файле — всё, что раньше лежало отдельными файлами: README-alpha*.txt,
 README-FULL-PROJECT.txt и RELEASE-alpha*.txt. Документы идут от новых выпусков
 к старым и приведены дословно. Код и тесты — рядом, в полном архиве проекта;
-манифест в архиве один — текущего выпуска (manifest-alpha751-full-project.json), патчи и
+манифест в архиве один — текущего выпуска (manifest-alpha752-full-project.json), патчи и
 манифесты прошлых выпусков убраны (см. 7.4.35); ссылки на .patch в разделах до 7.4.35 —
 исторические, файлов по этим именам больше нет.
 
@@ -112,6 +113,7 @@ DC 10 на всех путях; мастер не может назначить 
 
 Оглавление
 ----------
+  Alpha 7.5.2 — покрытие хвостов движка и web/, порог 85%, аудит видит web/, prepare_narration по фазам
   Alpha 7.5.1 — тесты вьюх web/, ревьюер видит web/, apply_state разбит на фазы
   Alpha 7.5.0 — маршруты вынесены из app.py в web/ (blueprints)
   Alpha 7.4.35 — уборка репозитория, тесты горячего пути хода, манифест 7.4.35
@@ -192,6 +194,74 @@ DC 10 на всех путях; мастер не может назначить 
   Alpha 5.9.1 — тёзки в энциклопедии мира
   Alpha 5.9.0 — подсказка правил при спасброске от смерти
 
+
+================================================================================
+Alpha 7.5.2 — покрытие хвостов движка и web/, порог 85%, аудит видит web/, prepare_narration по фазам
+================================================================================
+
+Выпуск про то, что осталось незакрытым после 7.5.1: у трёх файлов web/ — saves, parties и _host —
+не было своих тестов, сплошной аудит инвариантов в tests.yml всё ещё смотрел мимо web/, самая
+длинная функция подготовки рассказа prepare_narration занимала 273 строки, а порог покрытия стоял
+на 80% при замере 85%. Поведение игры не меняется.
+
+Что было
+--------
+  * web/saves.py, web/parties.py, web/_host.py — ветки отказа (чужие слоты, битый JSON, чужая
+    версия партии, отказ хранилища) проверялись только через app.py;
+  * tests.yml запускал `invariants --paths engine app.py campaign.py` — маршруты, переехавшие в web/,
+    в сплошной аудит не попадали (7.5.1 закрыл это только в agent-review.yml);
+  * prepare_narration в engine/turns.py — 273 строки подряд: пропуск проверки, план хода, часы мира,
+    память и сцена, ресурсы героя, лист персонажа, хвост правил и сборка сообщений;
+  * в отчёте покрытия висели четыре dev-зонда (probe_damage, turn_cost_probe, check_device_browser,
+    compare_inputs) — их гоняют руками с браузером, ключом модели и токенизатором, тестами они не
+    покрываются.
+
+Что стало
+---------
+tests/test_alpha752_web_saves_parties.py (новый) — 25 тестов на web/saves.py, web/parties.py и web/_host.py:
+  * отказы слотов и сохранений, чужая версия партии, повтор запроса, отказ хранилища;
+  * итог: web/saves.py, web/parties.py и web/_host.py — 100% покрытия, весь web/ — 100%.
+
+tests/test_alpha752_coverage_gaps.py (новый) — 48 тестов на непокрытые ветки движка:
+  * engine/rolls.py — формулы с преимуществом и помехой (kh/kl), отказы формата, контроль героя
+    поверх броска, урон врага в атаке и выстрел по цели с чаром (ranged_damage);
+  * engine/rewards.py — отбор заявок на достижения (пустые, не по месту, повторные), условные
+    награды квестов, выдача предметов в инвентарь без дублей;
+  * engine/state.py — _apply_level_upgrade целиком (стат, навык, умение с зарядами, история),
+    normalize_note, _budgeted_dialogue, _next_upgrade_level, _update_named_entry;
+  * engine/clock.py, engine/memory.py, engine/core.py — отказы и краевые ветки;
+  * покрытие модулей: rolls 94%, rewards 98%, state 87%, turns 88%, quests 86%; общий замер 88%.
+
+engine/turns.py — prepare_narration 273 -> 62 строки, десять фаз:
+  * _narration_messages, _skip_check_turn, _narration_plan — сообщения, пропуск проверки, план хода;
+  * _fill_world_clock, _fill_memory_and_scene, _fill_hero_resources, _fill_roll_context,
+    _fill_character_sheet — контекст состояния по частям;
+  * _narration_tail_rules, _assemble_narration — хвост правил и сборка сообщений.
+  Поведение не менялось: старые тесты прошли без правок, eval scripted совпал.
+
+.coveragerc — fail_under 80 -> 85, четыре dev-зонда убраны из отчёта через omit (из дерева и из
+сплошного аудита они не уходят).
+.github/workflows/tests.yml — сплошной аудит инвариантов идёт с `--paths engine app.py campaign.py web`.
+tools/agent/README.md — те же пути в описании CI.
+tests/test_alpha636_workflows.py — сторож на web в сплошном аудите.
+tests/test_alpha646_observability.py — сторож порога 85%.
+
+Что меняется
+------------
+app.py — APP_REVISION = "world-alpha7.5.2".
+tests/test_alpha752_web_saves_parties.py (новый) — 25 тестов на web/saves.py, web/parties.py, web/_host.py.
+tests/test_alpha752_coverage_gaps.py (новый) — 48 тестов на хвосты rolls, rewards, state, clock, memory, core.
+tests/test_alpha636_workflows.py — проверяет web в сплошном аудите.
+tests/test_alpha646_observability.py — порог 85%.
+manifest-alpha752-full-project.json (новый) — единственный манифест текущего выпуска.
+tests/test_alpha7435_repo_hygiene.py — знает про manifest-alpha752.
+tests/test_readme_single.py — шапка оглавления начинается с 7.5.2.
+tests/README.md — счётчики (101 файл, 1802 теста), порог 85%, новый файл.
+
+Проверки
+--------
+1802 теста и 601 подтест, покрытие 88% при пороге 85%, ruff чист, eval scripted совпал,
+сплошной аудит инвариантов по engine, app.py, campaign.py и web/ — без зацепок.
 
 ================================================================================
 Alpha 7.5.1 — тесты вьюх web/, ревьюер видит web/, apply_state разбит на фазы

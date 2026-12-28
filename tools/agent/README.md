@@ -132,9 +132,9 @@ tests/test_agent_tools.py — тесты на сами инструменты (1
 
 - `tests.yml` — на каждый push и pull_request: ставит зависимости, гоняет
   `python -m pytest -q`, потом сплошной аудит
-  `invariants --paths engine app.py campaign.py`. Офлайн, без ключей.
-- `agent-review.yml` — на pull_request, меняющий `engine/**`, `campaign.py` или
-  `app.py`: ставит зависимости, снимает `git diff` с базой PR, гоняет агента с
+  `invariants --paths engine app.py campaign.py web`. Офлайн, без ключей.
+- `agent-review.yml` — на pull_request, меняющий `engine/**`, `campaign.py`, `app.py` или
+  `web/**`: ставит зависимости, снимает `git diff` с базой PR, гоняет агента с
   `--tests tests` (мутации по всему каталогу tests), кладёт `report.json` в
   артефакты и печатает отчёт в шапку задачи (Step Summary). Код возврата агента —
   код возврата задачи: 0 — чисто, 1 — есть подтверждённое, 2 — агент сломался.

@@ -437,10 +437,37 @@ class UnsignedRoll(ValueError):
     """A turn attempted to submit a roll without its server receipt."""
 
 
-def prepare_narration(messages, game_state, action, check, result, *,
-                      setup_turn, party, inline_state_enabled, token_diag=None):
-    """Build the narrator context and verify the action can proceed."""
-    history = messages[:-1]
+# Для создания героя формат задаёт CHARACTER_CREATION_RULES.
+TURN_RULE = ("Используй roll_result как окончательный результат именно указанной проверки. "
+                 "verified_trades и [Итог движка] подтверждают состояние. Отклонённая покупка не состоялась. "
+                 "При расхождении с чатом используй quests и inventory как исходное состояние. "
+                 "В описании передачи квестового предмета назови предмет и участников. "
+                 "При сдаче опиши реакцию NPC, статус и награду покажет сервер. "
+                 "Отклонённый проект можно предложить заново с исправленными параметрами. "
+                 "Если указан rule_effect, используй рассчитанный HP и не применяй изменение повторно. "
+                 "Свободный бросок без check не разрешает действие. При pending_check сохраняй "
+                 "ожидание, пока действие имеет смысл. Если игрок достиг цели другим способом или ушёл, "
+                 "явно скажи, что прежняя необязательная проверка снята. Объявляй каждую формулу /roll один раз. "
+                 "scene — текущая сцена. Подтверждённые npc_action в facts — произошедшие действия. "
+                 "Слова персонажей и догадки не меняют эти факты, даже если говорящий отрицает своё действие. "
+                 "world_clock.start_label — время до хода. Для ожидания бери итог только из world_clock.end_label; "
+                 "не называй исходное время текущим. Для обычного хода называй только новые фактически прошедшие минуты. "
+                 "Если roll_result.check.clock_spent задан, время начала проверки уже списано. "
+                 "Если результат запускает новый интервал, назови его дополнительным и объясни, на что он ушёл. "
+                 "Дай конкретный исход по каждому наступившему событию, особенно из wait_plan.due. "
+                 "При check_in отсутствие вестей допустимо, но назови новый проверяемый путь. "
+                 "Обещанному событию назначай срок проверки, если можешь; не обещай заведомо неизвестное прибытие. "
+                 "Не отправляй игрока снова проверять уже проверенное место без нового повода. "
+                 "Если reward_condition задано, разделяй завершение и право на оплату: сообщи, исполнено ли условие, "
+                 "а подтверждение фактической выплаты оставь серверу. Начисление XP и монет по любому квесту показывает сервер. "
+                 "У оружия в руке поле weapon_damage, у оружия в сумке поле damage: это готовый урон. "
+                 "Если там две части через плюс (dice и enchant_dice), урон — их сумма: запроси один бросок "
+                 "этой суммы, например /roll 1d6+2+1d4, и назови стихию enchant_element. "
+                 "Не придумывай отдельную механику чара — она уже входит в урон.")
+
+
+def _narration_messages(messages, party, setup_turn):
+    """Системный промпт хода: на первом ходу — правила создания героя, лишние system-сообщения прочь."""
     if party or messages[0].get("role") != "system":
         prompt = SYSTEM_PROMPT
         if setup_turn:
@@ -448,8 +475,11 @@ def prepare_narration(messages, game_state, action, check, result, *,
         messages = [{"role": "system", "content": prompt}] + [
             message for message in messages if message.get("role") != "system"
         ]
-    state_context = {key: game_state[key] for key in STATE_FIELDS if key in game_state}
-    query = str(action.get("content", ""))
+    return messages
+
+
+def _skip_check_turn(messages, game_state, query, state_context):
+    """Игрок пропустил проверку: рассказчик получает её смысл вместо команды, карточка снимается."""
     if query.strip() == SKIP_CHECK_COMMAND:
         # Облегчённый режим: игрок пропустил проверку без броска. Рассказчик получает
         # вместо команды её смысл, а карточка проверки снимается — бросок не ждём.
@@ -460,6 +490,11 @@ def prepare_narration(messages, game_state, action, check, result, *,
             state_context["skipped_check"] = {key: skipped[key] for key in ("kind", "title", "target", "dc")
                                               if key in skipped}
         game_state = {**game_state, "pending_check": None}
+    return messages, game_state, query
+
+
+def _narration_plan(game_state, query, check, result, setup_turn):
+    """Проверки хода до сборки контекста: ожидающий бросок, патроны, ограничения, подпись броска."""
     plan = wait_plan(game_state, query)
     if plan and check and not (hero_incapacitated(game_state) and check.get("kind") != "save"):
         raise ValueError("Сначала разрешите или отмените ожидающий бросок.")
@@ -473,6 +508,11 @@ def prepare_narration(messages, game_state, action, check, result, *,
     )
     if restriction and not setup_turn:
         raise ValueError(restriction)
+    return plan
+
+
+def _fill_world_clock(state_context, game_state, plan):
+    """Часы мира, расписание событий, план ожидания и сцена в контексте хода."""
     minute = campaign_minute(game_state)
     if minute is not None:
         state_context["world_clock"] = {"start_minute": minute, "start_label": clock_label(minute), "second": game_state.get("world_second",0)}
@@ -489,6 +529,10 @@ def prepare_narration(messages, game_state, action, check, result, *,
         state_context["wait_plan"] = plan
     scene = game_state.get("scene")
     state_context["scene"] = scene if isinstance(scene, dict) else {}
+
+
+def _fill_memory_and_scene(state_context, game_state, query, check, setup_turn, history):
+    """Память, существа мира, эффекты, журнал урона, бой и торговля — всё, что видит рассказчик."""
     lookup = " ".join((query, check.get("title", "") if check else "",
                        str(state_context["scene"].get("goal", ""))))
     scores = None
@@ -533,6 +577,10 @@ def prepare_narration(messages, game_state, action, check, result, *,
     market = current_offers(game_state)[:8] + current_offers(game_state, direction="sell")[:8]
     if market:
         state_context["shop_offers"] = [{k: offer[k] for k in ("item", "currency", "price", "seller_id", "stock", "offer_id", "direction", "rarity", "enchantment") if k in offer} for offer in market]
+
+
+def _fill_hero_resources(state_context, game_state, setup_turn):
+    """Форма героя и запас маны в контексте хода."""
     if isinstance(game_state.get("hero_form"), dict):
         state_context["hero_form"] = game_state["hero_form"]
     if type(game_state.get("mana")) is int:
@@ -541,6 +589,10 @@ def prepare_narration(messages, game_state, action, check, result, *,
         from engine.combat import hero_stat
         capacity=6+max(0,hero_stat(game_state,'int'))*2
         state_context.update(mana=capacity,max_mana=capacity)
+
+
+def _fill_roll_context(state_context, game_state, result, check, query):
+    """Итог броска, правило движка и ожидающая проверка; неподписанный бросок — отказ."""
     if result:
         state_context["roll_result"] = result
         state_context["rule_effect"] = rules_result(game_state, result)
@@ -552,7 +604,10 @@ def prepare_narration(messages, game_state, action, check, result, *,
         state_context["pending_check"] = check
     if not result and query.startswith("[[БРОСОК]]"):
         raise UnsignedRoll("Используйте команду /roll или кнопку проверки.")
-    next_upgrade_level = _next_upgrade_level(game_state)
+
+
+def _fill_character_sheet(state_context, game_state, setup_turn, next_upgrade_level):
+    """Лист героя: уровень, квесты, способности, инвентарь, оружие, навыки."""
     if next_upgrade_level is not None:
         state_context["next_upgrade_level"] = next_upgrade_level
     quests = quest_context(game_state.get("quests"), game_state.get("quest_xp_awards"),
@@ -607,33 +662,75 @@ def prepare_narration(messages, game_state, action, check, result, *,
             state_context.pop(field, None)
         if state_context.get("name") == DEFAULT_STATE["name"]:
             state_context.pop("name")
-    # Для создания героя формат задаёт CHARACTER_CREATION_RULES.
-    turn_rule = ("Используй roll_result как окончательный результат именно указанной проверки. "
-                 "verified_trades и [Итог движка] подтверждают состояние. Отклонённая покупка не состоялась. "
-                 "При расхождении с чатом используй quests и inventory как исходное состояние. "
-                 "В описании передачи квестового предмета назови предмет и участников. "
-                 "При сдаче опиши реакцию NPC, статус и награду покажет сервер. "
-                 "Отклонённый проект можно предложить заново с исправленными параметрами. "
-                 "Если указан rule_effect, используй рассчитанный HP и не применяй изменение повторно. "
-                 "Свободный бросок без check не разрешает действие. При pending_check сохраняй "
-                 "ожидание, пока действие имеет смысл. Если игрок достиг цели другим способом или ушёл, "
-                 "явно скажи, что прежняя необязательная проверка снята. Объявляй каждую формулу /roll один раз. "
-                 "scene — текущая сцена. Подтверждённые npc_action в facts — произошедшие действия. "
-                 "Слова персонажей и догадки не меняют эти факты, даже если говорящий отрицает своё действие. "
-                 "world_clock.start_label — время до хода. Для ожидания бери итог только из world_clock.end_label; "
-                 "не называй исходное время текущим. Для обычного хода называй только новые фактически прошедшие минуты. "
-                 "Если roll_result.check.clock_spent задан, время начала проверки уже списано. "
-                 "Если результат запускает новый интервал, назови его дополнительным и объясни, на что он ушёл. "
-                 "Дай конкретный исход по каждому наступившему событию, особенно из wait_plan.due. "
-                 "При check_in отсутствие вестей допустимо, но назови новый проверяемый путь. "
-                 "Обещанному событию назначай срок проверки, если можешь; не обещай заведомо неизвестное прибытие. "
-                 "Не отправляй игрока снова проверять уже проверенное место без нового повода. "
-                 "Если reward_condition задано, разделяй завершение и право на оплату: сообщи, исполнено ли условие, "
-                 "а подтверждение фактической выплаты оставь серверу. Начисление XP и монет по любому квесту показывает сервер. "
-                 "У оружия в руке поле weapon_damage, у оружия в сумке поле damage: это готовый урон. "
-                 "Если там две части через плюс (dice и enchant_dice), урон — их сумма: запроси один бросок "
-                 "этой суммы, например /roll 1d6+2+1d4, и назови стихию enchant_element. "
-                 "Не придумывай отдельную механику чара — она уже входит в урон.")
+
+
+def _narration_tail_rules(rules_mode, inline_enabled, query, state_context, setup_turn):
+    """Правила хвоста: извлечение состояния и память — то, что зависит от хода."""
+    tail_rules = ""
+    if inline_enabled:
+        tail_rules += token_policy.instructions(STATE_EXTRACT_PROMPT, rules_mode)
+        if rules_mode in ("observe", "talk", "quest") or (rules_mode == "legacy" and ADAPTIVE_RULES and quiet_turn(query, state_context)):
+            tail_rules += QUIET_RULE
+        else:
+            tail_rules += (EFFECT_PROMPT + COMBAT_PROMPT + DEATH_PROMPT + CHOICE_PROMPT
+                           + TRADE_PROMPT + CONSTRUCTOR_PROMPT)
+    # Alpha 7.4.33: правило памяти — часть постоянного блока, а не награда за первую запись в состояние.
+    # Раньше оно подключалось только при непустых facts/journal/world_entities: первый факт менял
+    # блок правил и обрывал общий префикс ровно на том ходу, где он и так самый дорогой.
+    if ASSOCIATIVE_MEMORY and not setup_turn:
+        tail_rules += MEMORY_RULE
+    return tail_rules
+
+
+def _assemble_narration(messages, state_note, projected, mode, tail_rules, length_note,
+                        game_state, inline_enabled):
+    """Собрать финальный список сообщений: лист состояния, правила хода, постоянные добавки."""
+    # Лист состояния — последним перед действием игрока. Раньше он стоял вторым сообщением,
+    # сразу после системного промпта: дальше шёл собственный прошлый рассказ мастера, и модель
+    # продолжала числа из него, даже если движок их не принял. Теперь актуальные числа — то,
+    # что мастер читает непосредственно перед ответом.
+    # Правила режима и добавки хода меняются от хода к ходу, поэтому — отдельным
+    # system-сообщением, а не в постоянном блоке: первое сообщение остаётся байт-в-байт
+    # одинаковым, и провайдер отдаёт его из кеша (см. engine.token_policy).
+    messages = messages[:-1] + [{
+        "role": "system",
+        "content": (state_note + json.dumps(projected, ensure_ascii=False, separators=(",", ": ") if mode != "legacy" else None)),
+    }] + messages[-1:]
+    rules_text = tail_rules + length_note
+    if rules_text:
+        # Правила хода — отдельным system-сообщением: app._messages_with_memory ставит его
+        # сразу после постоянного блока, чтобы оно попадало в общий префикс соседних ходов.
+        messages = messages[:-2] + [{"role": "system", "content": RULES_NOTE + rules_text}] + messages[-2:]
+    messages[0]["content"] += (NPC_CONTINUITY_PROMPT + story_prompt(game_state.get("story_mode"))
+                                   + content_prompt(game_state.get("content_mode")) + STALE_NOTE_RULE)
+    if inline_enabled:
+        # Одинаково для всех режимов: только то, что не зависит от хода.
+        messages[0]["content"] += "\n\n" + PROTOCOL_PROMPT + WORLD_PROMPT
+    else:
+        messages[0]["content"] += "\nУчитывай active_effects; тики рассчитывает сервер. Используй npc_rule_effect как окончательный результат урона существу, если он указан."
+    return messages
+
+
+def prepare_narration(messages, game_state, action, check, result, *,
+                      setup_turn, party, inline_state_enabled, token_diag=None):
+    """Build the narrator context and verify the action can proceed.
+
+    Фазы разнесены по функциям выше: промпт и пропуск проверки, проверки хода, контекст
+    мира и героя, режим и проекция листа, сборка сообщений. Порядок вызовов — порядок фаз.
+    """
+    history = messages[:-1]
+    messages = _narration_messages(messages, party, setup_turn)
+    state_context = {key: game_state[key] for key in STATE_FIELDS if key in game_state}
+    query = str(action.get("content", ""))
+    messages, game_state, query = _skip_check_turn(messages, game_state, query, state_context)
+    plan = _narration_plan(game_state, query, check, result, setup_turn)
+    _fill_world_clock(state_context, game_state, plan)
+    _fill_memory_and_scene(state_context, game_state, query, check, setup_turn, history)
+    _fill_hero_resources(state_context, game_state, setup_turn)
+    _fill_roll_context(state_context, game_state, result, check, query)
+    next_upgrade_level = _next_upgrade_level(game_state)
+    _fill_character_sheet(state_context, game_state, setup_turn, next_upgrade_level)
+    turn_rule = TURN_RULE
     inline_enabled = bool(party and not setup_turn and next_upgrade_level is None and inline_state_enabled)
     mode = token_policy.plan(query, state_context, inline_enabled, ADAPTIVE_RULES)
     intent_mode = mode
@@ -673,43 +770,9 @@ def prepare_narration(messages, game_state, action, check, result, *,
             projected, ensure_ascii=False, separators=(",", ": ") if mode != "legacy" else None))
     length_note = "" if setup_turn else "\n\n" + turn_rule + "\n\n" + LENGTH_NOTE
     state_note = STATE_NOTE_SETUP if setup_turn else STATE_NOTE
-    # Лист состояния — последним перед действием игрока. Раньше он стоял вторым сообщением,
-    # сразу после системного промпта: дальше шёл собственный прошлый рассказ мастера, и модель
-    # продолжала числа из него, даже если движок их не принял. Теперь актуальные числа — то,
-    # что мастер читает непосредственно перед ответом.
-    # Правила режима и добавки хода меняются от хода к ходу, поэтому — отдельным
-    # system-сообщением, а не в постоянном блоке: первое сообщение остаётся байт-в-байт
-    # одинаковым, и провайдер отдаёт его из кеша (см. engine.token_policy).
-    tail_rules = ""
-    if inline_enabled:
-        tail_rules += token_policy.instructions(STATE_EXTRACT_PROMPT, rules_mode)
-        if rules_mode in ("observe", "talk", "quest") or (rules_mode == "legacy" and ADAPTIVE_RULES and quiet_turn(query, state_context)):
-            tail_rules += QUIET_RULE
-        else:
-            tail_rules += (EFFECT_PROMPT + COMBAT_PROMPT + DEATH_PROMPT + CHOICE_PROMPT
-                           + TRADE_PROMPT + CONSTRUCTOR_PROMPT)
-    # Alpha 7.4.33: правило памяти — часть постоянного блока, а не награда за первую запись в состояние.
-    # Раньше оно подключалось только при непустых facts/journal/world_entities: первый факт менял
-    # блок правил и обрывал общий префикс ровно на том ходу, где он и так самый дорогой.
-    if ASSOCIATIVE_MEMORY and not setup_turn:
-        tail_rules += MEMORY_RULE
-    messages = messages[:-1] + [{
-        "role": "system",
-        "content": (state_note + json.dumps(projected, ensure_ascii=False, separators=(",", ": ") if mode != "legacy" else None)),
-    }] + messages[-1:]
-    rules_text = tail_rules + length_note
-    if rules_text:
-        # Правила хода — отдельным system-сообщением: app._messages_with_memory ставит его
-        # сразу после постоянного блока, чтобы оно попадало в общий префикс соседних ходов.
-        messages = messages[:-2] + [{"role": "system", "content": RULES_NOTE + rules_text}] + messages[-2:]
-    messages[0]["content"] += (NPC_CONTINUITY_PROMPT + story_prompt(game_state.get("story_mode"))
-                                   + content_prompt(game_state.get("content_mode")) + STALE_NOTE_RULE)
-    if inline_enabled:
-        # Одинаково для всех режимов: только то, что не зависит от хода.
-        messages[0]["content"] += "\n\n" + PROTOCOL_PROMPT + WORLD_PROMPT
-    else:
-        messages[0]["content"] += "\nУчитывай active_effects; тики рассчитывает сервер. Используй npc_rule_effect как окончательный результат урона существу, если он указан."
-    return messages, inline_enabled
+    tail_rules = _narration_tail_rules(rules_mode, inline_enabled, query, state_context, setup_turn)
+    return _assemble_narration(messages, state_note, projected, mode, tail_rules, length_note,
+                               game_state, inline_enabled), inline_enabled
 
 
 @dataclass(frozen=True)

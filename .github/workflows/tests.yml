@@ -6,7 +6,7 @@
 #      fail_under = 80 в .coveragerc, ниже порога сборка падает;
 #   3. линтер: ruff check . (только F и E9, см. ruff.toml);
 #   4. eval — scripted-прогон, сверяется с eval/report-scripted.json;
-#   5. сплошной аудит инвариантов по коду движка.
+#   5. сплошной аудит инвариантов по коду движка и вьюх (engine, app.py, campaign.py, web).
 
 name: tests
 
@@ -73,4 +73,4 @@ jobs:
           PY
 
       - name: Инварианты — сплошной аудит
-        run: python -m tools.agent.invariants --paths engine app.py campaign.py
+        run: python -m tools.agent.invariants --paths engine app.py campaign.py web

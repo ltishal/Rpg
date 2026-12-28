@@ -5,8 +5,8 @@
 ни один workflow не запускался ни на push, ни на pull_request. 6.3.6 кладёт оба файла:
 
   tests.yml        — на каждый push и pull_request: все тесты (pytest) и сплошной
-                     аудит инвариантов, офлайн, без ключей;
-  agent-review.yml — на pull_request по engine/**, campaign.py, app.py: снимает
+                     аудит инвариантов по engine, app.py, campaign.py и web/, офлайн, без ключей;
+  agent-review.yml — на pull_request по engine/**, campaign.py, app.py и web/**: снимает
                      git diff с базой PR, гоняет tools.agent.run с --tests tests
                      (мутации по всему каталогу tests), кладёт report.json в
                      артефакты, печатает отчёт в шапку задачи и возвращает код
@@ -145,7 +145,12 @@ class TestsWorkflowTest(unittest.TestCase):
 
     def test_audits_invariants_across_the_engine(self):
         self.assertIn("tools.agent.invariants", self.text)
-        self.assertIn("--paths engine app.py campaign.py", self.text)
+        self.assertIn("--paths engine app.py campaign.py web", self.text)
+
+    def test_audit_covers_the_web_views(self):
+        # Alpha 7.5.2: маршруты переехали в web/ — сплошной аудит обязан их видеть,
+        # иначе дыра, которую 7.5.1 закрыл только в agent-review.yml.
+        self.assertRegex(self.text, r"--paths [^\n]*\bweb\b")
 
     def test_needs_no_secrets(self):
         self.assertNotIn("secrets.", self.text, "тесты офлайн, без ключей")

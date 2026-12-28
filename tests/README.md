@@ -1,14 +1,14 @@
 # tests/ — индекс тестов
 
-Всё, что проверяет проект, лежит здесь: 99 файлов `test_*.py`, на Alpha 7.5.1 —
-1728 тестов и 577 подтестов, около 27 секунд на прогон. Сеть и ключи не нужны:
+Всё, что проверяет проект, лежит здесь: 101 файл `test_*.py`, на Alpha 7.5.2 —
+1802 теста и 601 подтест, около 27 секунд на прогон. Сеть и ключи не нужны:
 модель везде подменяется заглушкой, eval идёт с `--provider scripted`.
 
 ## Запуск
 
     python3 -m pytest -q                              # все тесты
     python3 -m unittest discover -s tests -q          # то же на unittest
-    coverage run -m pytest -q && coverage report      # с покрытием, порог 80% в .coveragerc
+    coverage run -m pytest -q && coverage report      # с покрытием, порог 85% в .coveragerc
     ruff check .                                      # линтер (только F и E9, ruff.toml)
 
 ## Правила
@@ -18,7 +18,7 @@
   * тест проверяет поведение, а не строку в исходнике: если можно посчитать
     результат вызовом функции — считаем вызовом;
   * тесты не ходят в сеть и не требуют переменных окружения;
-  * в CI (`.github/workflows/tests.yml`) идут: coverage-прогон с порогом 80%,
+  * в CI (`.github/workflows/tests.yml`) идут: coverage-прогон с порогом 85%,
     сплошной аудит инвариантов, `ruff check .` и сверка eval-отчёта.
 
 ## Файлы
@@ -127,6 +127,11 @@
   * `test_alpha751_web_views.py` — новый в 7.5.1: 60 тестов на вьюхи web/ — страницы
     (/api/health, /api/diag, /api/presence, /) и ход (/api/roll, /api/chat, /api/state);
     web/pages.py и web/chat.py — 100% покрытия.
+  * `test_alpha752_web_saves_parties.py` — новый в 7.5.2: 25 тестов на web/saves.py, web/parties.py и
+    web/_host.py — ветки отказа, чужая версия партии, повтор запроса, отказ хранилища; весь web/ — 100%.
+  * `test_alpha752_coverage_gaps.py` — новый в 7.5.2: 48 тестов на непокрытые ветки — rolls (kh/kl,
+    контроль, выстрел с чаром), rewards (достижения, условные награды, предметы в инвентарь), state
+    (_apply_level_upgrade целиком, normalize_note, _budgeted_dialogue), clock, memory, core.
   * `test_alpha7435_turn_hotpath.py` — новый в 7.4.35: 41 тест горячего пути хода —
     stream_narration (очередь, создание героя, обрыв, повтор, дельта) и commit_party_turn
     (инлайн-дельта, откат на извлечение, идемпотентность, мёртвый герой);
