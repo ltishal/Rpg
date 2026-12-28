@@ -262,7 +262,8 @@ class PartyCreateModeTest(unittest.TestCase):
 
 class UiStoryModeTest(unittest.TestCase):
     def test_mode_without_party_is_saved_on_the_server(self):
-        text = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+        text = ((ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+                + (ROOT / "static" / "app.js").read_text(encoding="utf-8"))
         start = text.index("async function setStoryMode(mode) {")
         end = text.index("\n}\n", start)
         body = text[start:end]

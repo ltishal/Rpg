@@ -170,7 +170,8 @@ class RolledInitiativeDisplayTest(unittest.TestCase):
 
 class UiListOrderTest(unittest.TestCase):
     def test_status_panel_and_target_menu_follow_initiative(self):
-        html = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+        html = ((ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+                + (ROOT / "static" / "app.js").read_text(encoding="utf-8"))
         self.assertIn("const order = [...new Set([...initiative.filter(id => roster.includes(id)), ...roster])];", html)
         self.assertIn("const rawRoster", html)
         self.assertIn("const roster = [...new Set([...initiative.filter(id => rawRoster.includes(id)), ...rawRoster])];", html)

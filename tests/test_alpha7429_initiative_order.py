@@ -256,7 +256,8 @@ class NarrativeRollPathTest(unittest.TestCase):
 
 class UiShowsInitiativeTest(unittest.TestCase):
     def test_status_panel_renders_initiative_order(self):
-        html = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+        html = ((ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+                + (ROOT / "static" / "app.js").read_text(encoding="utf-8"))
         self.assertIn("const initiativeChip", html)
         self.assertIn("state.combat?.initiative", html)
         self.assertIn("${initiativeChip}", html)

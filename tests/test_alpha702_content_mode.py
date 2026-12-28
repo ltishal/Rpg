@@ -357,7 +357,8 @@ class PartyContentModeTest(unittest.TestCase):
 
 
 class UiContentModeTest(unittest.TestCase):
-    HTML = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+    HTML = ((ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+            + (ROOT / "static" / "app.js").read_text(encoding="utf-8"))
 
     def test_disclaimer_text_is_the_module_text(self):
         self.assertIn("const CONTENT_DISCLAIMER = '" + DISCLAIMER_TEXT + "';", self.HTML)

@@ -18,10 +18,11 @@
 2026-12-28 — выпуском 7.5.1 (APP_REVISION = "world-alpha7.5.1").
 2026-12-28 — выпуском 7.5.2 (APP_REVISION = "world-alpha7.5.2").
 2026-12-28 — выпуском 7.5.3 (APP_REVISION = "world-alpha7.5.3").
+2026-12-28 — выпуском 7.5.4 (APP_REVISION = "world-alpha7.5.4").
 Здесь в одном файле — всё, что раньше лежало отдельными файлами: README-alpha*.txt,
 README-FULL-PROJECT.txt и RELEASE-alpha*.txt. Документы идут от новых выпусков
 к старым и приведены дословно. Код и тесты — рядом, в полном архиве проекта;
-манифест в архиве один — текущего выпуска (manifest-alpha753-full-project.json), патчи и
+манифест в архиве один — текущего выпуска (manifest-alpha754-full-project.json), патчи и
 манифесты прошлых выпусков убраны (см. 7.4.35); ссылки на .patch в разделах до 7.4.35 —
 исторические, файлов по этим именам больше нет.
 
@@ -114,6 +115,7 @@ DC 10 на всех путях; мастер не может назначить 
 
 Оглавление
 ----------
+  Alpha 7.5.4 — скрипт страницы в static/app.js (index.html 3398 -> 505 строк), requirements.txt
   Alpha 7.5.3 — тесты агента, покрытие 92% при пороге 90%, apply_quest_events по фазам
   Alpha 7.5.2 — покрытие хвостов движка и web/, порог 85%, аудит видит web/, prepare_narration по фазам
   Alpha 7.5.1 — тесты вьюх web/, ревьюер видит web/, apply_state разбит на фазы
@@ -195,6 +197,62 @@ DC 10 на всех путях; мастер не может назначить 
   Alpha 5.9.2 — предмет в руках и деньги в кошельке
   Alpha 5.9.1 — тёзки в энциклопедии мира
   Alpha 5.9.0 — подсказка правил при спасброске от смерти
+
+
+================================================================================
+Alpha 7.5.4 — скрипт страницы в static/app.js (index.html 3398 -> 505 строк), requirements.txt
+================================================================================
+
+Выпуск про то, что осталось незакрытым после 7.5.3: страница templates/index.html несла весь
+клиентский скрипт внутри себя — 3398 строк, из них 2894 строки JS в одном <script>; шапка
+requirements.txt всё ещё говорила «1091 тест (Alpha 6.4.7)». Поведение страницы не меняется.
+
+Что было
+--------
+  * templates/index.html — 3398 строк: разметка, стили и 2894 строки скрипта подряд; правка
+    любой строки JS и любого тега шла в один файл;
+  * requirements.txt — шапка «Точные версии, на которых прогнаны 1091 тест (Alpha 6.4.7)»;
+  * семь старых тестов искали строки скрипта прямо в шаблоне, dev-инструмент
+    check_device_browser.py раздавал только index.html и codex-72.js.
+
+Что стало
+---------
+templates/index.html — 505 строк, static/app.js (новый) — 2892 строки:
+  * <script src="/static/app.js"></script> вместо inline-скрипта; каталог тот же, что у
+    /static/codex-72.js, маршрут /static/ уже отдаётся Flask;
+  * перенос без правок: CRLF, порядок строк, 2892 строки JS как были;
+  * в скрипте нет Jinja-разметки ({{, {%) и нет </script — вынос ничего не ломает.
+
+tests/test_alpha754_static_app_js.py (новый) — 6 тестов на вынос:
+  * в шаблоне нет inline-скрипта, <script> ровно один и он с src="/static/app.js";
+  * скрипт начинается с let messages = ..., в нём setStoryMode и applyStatePatch, больше
+    2000 строк; нет {{, {% и </script;
+  * /static/app.js отдаётся клиенту: 200, javascript, тот же текст; разметка (chat, dialog)
+    осталась в шаблоне.
+
+Старые тесты читают шаблон и скрипт вместе: test_alpha638_party_delete, test_alpha648_enchant_dice,
+test_alpha650_story_mode, test_alpha702_content_mode, test_alpha7412_state_patch,
+test_alpha7429_initiative_order, test_alpha7430_battle_order_display.
+tools/check_device_browser.py — отдаёт /static/app.js тем же маршрутом.
+requirements.txt — шапка «прогнаны 1962 теста (Alpha 7.5.4)».
+
+Что меняется
+------------
+app.py — APP_REVISION = "world-alpha7.5.4".
+templates/index.html — 505 строк, скрипт подключается из static/app.js.
+static/app.js (новый) — 2892 строки клиентского скрипта.
+tests/test_alpha754_static_app_js.py (новый) — 6 тестов.
+requirements.txt — шапка со счётчиком тестов и ревизией.
+tools/check_device_browser.py — маршрут /static/app.js.
+manifest-alpha754-full-project.json (новый) — единственный манифест текущего выпуска.
+tests/test_alpha7435_repo_hygiene.py — знает про manifest-alpha754.
+tests/test_readme_single.py — шапка оглавления начинается с 7.5.4.
+tests/README.md — счётчики (104 файла, 1962 теста, 601 подтест), новый файл.
+
+Проверки
+--------
+1962 теста и 601 подтест, покрытие 92% при пороге 90%, ruff чист, eval scripted совпал,
+сплошной аудит инвариантов по engine, app.py, campaign.py и web/ — без зацепок.
 
 
 ================================================================================

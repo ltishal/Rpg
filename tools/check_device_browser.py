@@ -28,6 +28,10 @@ with sync_playwright() as pw:
             return route.fulfill(
                 path="static/codex-72.js", content_type="text/javascript; charset=utf-8"
             )
+        if url == "https://game.test/static/app.js":
+            return route.fulfill(
+                path="static/app.js", content_type="text/javascript; charset=utf-8"
+            )
         if url.startswith("https://game.test/api/"):
             return route.fulfill(
                 json={"online": 1, "playing": 0, "limit": 10, "admitted": True}

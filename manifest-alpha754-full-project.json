@@ -1,7 +1,7 @@
 {
-  "archive": "alpha753-full-project.zip",
+  "archive": "alpha754-full-project.zip",
   "built": "2026-12-28",
-  "app_revision": "world-alpha7.5.3",
+  "app_revision": "world-alpha7.5.4",
   "files": [
     {
       "path": ".coveragerc",
@@ -30,13 +30,13 @@
     },
     {
       "path": "README.txt",
-      "size": 403909,
-      "sha256": "cb961e3baf06f885bf6528972fa304673566b6aa743b51c888566bc62a36b7d0"
+      "size": 408156,
+      "sha256": "6e6a2ff4345f4cd7b6be9e63a212fec6ed70a55ee99a26a7280590063822dfdb"
     },
     {
       "path": "app.py",
       "size": 84186,
-      "sha256": "ef2324f961576535216eaed7353cb2cc5ff46bb83a5a7941625d5056ef6a6d94"
+      "sha256": "763ffee66852f3dc56527c017fb8ef2909b69183f341a1580aecdfb8fe841c52"
     },
     {
       "path": "campaign.py",
@@ -270,8 +270,8 @@
     },
     {
       "path": "requirements.txt",
-      "size": 478,
-      "sha256": "94ed1927319a6ed50a3ed8bd9d9684ae96e960439672e1554c15038d1c1628da"
+      "size": 480,
+      "sha256": "ae75669c91582d156b74b117e41948cef22634b511380b6e1078e3e577b09acc"
     },
     {
       "path": "ruff.toml",
@@ -282,6 +282,11 @@
       "path": "smoke.py",
       "size": 6863,
       "sha256": "b9c2b331b04f8859d732d98200f5c2e4836291a160ae88b625ec6a208ddd7c20"
+    },
+    {
+      "path": "static/app.js",
+      "size": 150210,
+      "sha256": "85fe48d36e527445a24963e04c65928ca78ec19191c1ce73fbaa80a3ec6e5b57"
     },
     {
       "path": "static/codex-72.js",
@@ -295,8 +300,8 @@
     },
     {
       "path": "templates/index.html",
-      "size": 180287,
-      "sha256": "4a5d89739b1c1270e34bc373f77d54c1d364f8137245cd778cde35a6b459d177"
+      "size": 30096,
+      "sha256": "1d79cc0371bc2ccbe56c4fbb80a8d25b580711666040773ad331030a7a675706"
     },
     {
       "path": "templates/token_usage.html",
@@ -310,8 +315,8 @@
     },
     {
       "path": "tests/README.md",
-      "size": 19928,
-      "sha256": "982c9b0e5515ac8b18b75a1ea7356cf9fc664ac4466879ebf607c3edffe1d587"
+      "size": 20584,
+      "sha256": "70c7997e54fafc2392bbb25a6292a69b6ea71930235e705897a3ad3c554d70a9"
     },
     {
       "path": "tests/test_agent_tools.py",
@@ -525,8 +530,8 @@
     },
     {
       "path": "tests/test_alpha638_party_delete.py",
-      "size": 9220,
-      "sha256": "85cfa9716cea3b258eb6e22a938d48fe190f6f7c131110c359f2e2d75bcb2f90"
+      "size": 9374,
+      "sha256": "e8496e468e3290264be34619b729dd0bb535e4f27f164b6c0f632ebb7950508a"
     },
     {
       "path": "tests/test_alpha640_death_save_server.py",
@@ -575,13 +580,13 @@
     },
     {
       "path": "tests/test_alpha648_enchant_dice.py",
-      "size": 12502,
-      "sha256": "8abb5641ebf530a857b9f848c2100131a6359914b08a7aaf38de14b901cd5a8d"
+      "size": 12599,
+      "sha256": "629699893c5124ee6975d33b9900bd3d62a322e26836df9d2bbba8f98a7cef98"
     },
     {
       "path": "tests/test_alpha650_story_mode.py",
-      "size": 13832,
-      "sha256": "4ed6b9e941346d986795c29ee19a9bb44c41187ebfdd7a369a82edd210000386"
+      "size": 13909,
+      "sha256": "ce613f0242794c2d696166fcf5751b91d8e95e8fbf5af46034633057ef73b588"
     },
     {
       "path": "tests/test_alpha700_engine_brief.py",
@@ -600,8 +605,8 @@
     },
     {
       "path": "tests/test_alpha702_content_mode.py",
-      "size": 20063,
-      "sha256": "9fa6078844fb37d2a3acef699c00c1e1fdff30ec6bb04ffa5ad7951f26cfa5a3"
+      "size": 20136,
+      "sha256": "71466ef80ab05e94a4af3f1c9467da1c35a852eda98efa06ee713d7ac5b8341e"
     },
     {
       "path": "tests/test_alpha710_memory.py",
@@ -635,8 +640,8 @@
     },
     {
       "path": "tests/test_alpha7412_state_patch.py",
-      "size": 9647,
-      "sha256": "11cfcf0d64e20b3b28a90ac5a92c35ae9bc3ed2c67ec116df66f367002affe18"
+      "size": 9720,
+      "sha256": "c33e01e1739185bc846b2ac024072bb029bbe40cb297b54af387366da0755aa0"
     },
     {
       "path": "tests/test_alpha7413_prompt_cache.py",
@@ -695,8 +700,8 @@
     },
     {
       "path": "tests/test_alpha7429_initiative_order.py",
-      "size": 14785,
-      "sha256": "bf4752a5654562290cadd44bd4330c1996d17afde78f0652424cb6c63e39b918"
+      "size": 14862,
+      "sha256": "c80ea4f8fc70f97e3bcea2990d66f3295c57d4d75caf6535d72174d08807044a"
     },
     {
       "path": "tests/test_alpha742_import_graph.py",
@@ -705,8 +710,8 @@
     },
     {
       "path": "tests/test_alpha7430_battle_order_display.py",
-      "size": 9683,
-      "sha256": "79c6e2980fabf5a6e140ca474b839a3c5604fef639331fb5cb1c4ea4c0056898"
+      "size": 9760,
+      "sha256": "ce2e7ecf2dff953e3954155a885e5f9d46c2714a221427b9d4c90c2ab6521970"
     },
     {
       "path": "tests/test_alpha7431_battle_sheet_dupes.py",
@@ -726,7 +731,7 @@
     {
       "path": "tests/test_alpha7435_repo_hygiene.py",
       "size": 3428,
-      "sha256": "097ae7b9eb7e20bd04f3c9717d9a775605d609cb0ed5b3a30c56b83cfaece392"
+      "sha256": "030cb186699382fc95e5b50c6ea71bef8c4ed02ff72543621f35ef5e02695e7b"
     },
     {
       "path": "tests/test_alpha7435_turn_hotpath.py",
@@ -794,6 +799,11 @@
       "sha256": "2059edfdf7efd275d2d7caf9744161104e93bec91a532cd53b58c2d7a0d28aca"
     },
     {
+      "path": "tests/test_alpha754_static_app_js.py",
+      "size": 2814,
+      "sha256": "4bb61d1ceae4c557f0208787cd34cfca86c3eda6bb2ab80f2549a47ddc72eeee"
+    },
+    {
       "path": "tests/test_campaign.py",
       "size": 13931,
       "sha256": "8c0d05b4d67b382c29ce8afb3f22ca137d6c9cb2eed69e671b2890326f02e7f4"
@@ -825,8 +835,8 @@
     },
     {
       "path": "tests/test_readme_single.py",
-      "size": 2793,
-      "sha256": "91afb396a05c1a1b1ab71d335879554f25aefb21b91ded334538e84ba9b3b22b"
+      "size": 2795,
+      "sha256": "488b3450dce8bccdf8682c90c89ba0c3b079516151e756b642264ff020604530"
     },
     {
       "path": "token_usage.py",
@@ -895,8 +905,8 @@
     },
     {
       "path": "tools/check_device_browser.py",
-      "size": 4949,
-      "sha256": "33fe8ceda8d35fe71a125cfb1e63d726181e8475d730cb73f0f5f3502b480143"
+      "size": 5025,
+      "sha256": "6248dea5a0e2679bcaac03a8674a2f07f789fda94d30ef7affc8521485ce5808"
     },
     {
       "path": "tools/compare_inputs.py",

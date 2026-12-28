@@ -209,7 +209,8 @@ def test_http_patch_merges_into_full_state(game):
 
 
 def test_template_merges_patch_only_on_confirmed_base():
-    text = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+    text = ((ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+            + (ROOT / "static" / "app.js").read_text(encoding="utf-8"))
     assert "let stateBase = null;" in text
     assert "stateBase = {...partyRef, state};" in text
     assert "function applyStatePatch(" in text

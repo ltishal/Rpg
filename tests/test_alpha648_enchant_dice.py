@@ -209,7 +209,9 @@ class EnchantDiceUiTest(unittest.TestCase):
 
     def test_sheet_hint_shows_both_dice_parts(self):
         from pathlib import Path
-        text = (Path(__file__).resolve().parent.parent / "templates" / "index.html").read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parent.parent
+        text = ((root / "templates" / "index.html").read_text(encoding="utf-8")
+                + (root / "static" / "app.js").read_text(encoding="utf-8"))
         self.assertIn("function weaponDamageText(spec)", text)
         self.assertIn("enchant_dice", text)
         self.assertIn("weaponDamageText(item.mechanics)", text)

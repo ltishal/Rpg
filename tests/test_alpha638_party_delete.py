@@ -169,13 +169,15 @@ class PartyDeleteApiTest(unittest.TestCase):
 
 class PartyDeleteUiTest(unittest.TestCase):
     def test_saves_modal_has_a_delete_button_per_party(self):
-        text = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+        text = ((ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+                + (ROOT / "static" / "app.js").read_text(encoding="utf-8"))
         self.assertIn('data-party-delete="', text)
         self.assertIn("Удалить партию", text)
         self.assertIn("/api/parties/' + encodeURIComponent(id), {method: 'DELETE'}", text)
 
     def test_the_button_asks_before_deleting_and_detaches_the_open_party(self):
-        text = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+        text = ((ROOT / "templates" / "index.html").read_text(encoding="utf-8")
+                + (ROOT / "static" / "app.js").read_text(encoding="utf-8"))
         self.assertIn("Ходы и состояние будут потеряны безвозвратно.", text)
         self.assertIn("partyRef = null; draftTurn = null; persist();", text)
 
