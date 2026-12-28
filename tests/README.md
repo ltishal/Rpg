@@ -1,15 +1,18 @@
 # tests/ — индекс тестов
 
-Всё, что проверяет проект, лежит здесь: 104 файла `test_*.py`, на Alpha 7.5.4 —
-1962 теста и 601 подтест, около 32 секунд на прогон. Сеть и ключи не нужны:
+Всё, что проверяет проект, лежит здесь: 110 файлов `test_*.py`, на Alpha 7.5.5 —
+2157 тестов и 601 подтест, около 34 секунд на прогон. Сеть и ключи не нужны:
 модель везде подменяется заглушкой, eval идёт с `--provider scripted`.
 
 ## Запуск
 
     python3 -m pytest -q                              # все тесты
     python3 -m unittest discover -s tests -q          # то же на unittest
-    coverage run -m pytest -q && coverage report      # с покрытием, порог 90% в .coveragerc
+    coverage run -m pytest -q && coverage report      # с покрытием, порог 92% в .coveragerc
     ruff check .                                      # линтер (только F и E9, ruff.toml)
+    node --check static/app.js                        # синтаксис скрипта страницы
+    node tests/js/app_logic.test.cjs                  # чистая логика скрипта в node
+    python3 tools/build_release.py                    # манифест и zip выпуска
 
 ## Правила
 
@@ -18,8 +21,9 @@
   * тест проверяет поведение, а не строку в исходнике: если можно посчитать
     результат вызовом функции — считаем вызовом;
   * тесты не ходят в сеть и не требуют переменных окружения;
-  * в CI (`.github/workflows/tests.yml`) идут: coverage-прогон с порогом 90%,
-    сплошной аудит инвариантов, `ruff check .` и сверка eval-отчёта.
+  * в CI (`.github/workflows/tests.yml`) идут: coverage-прогон с порогом 92%,
+    сплошной аудит инвариантов, `ruff check .`, node-проверки скрипта страницы
+    и сверка eval-отчёта.
 
 ## Файлы
 
@@ -29,6 +33,12 @@
 | `test_alpha753_agent_tools.py` | 90 | Агентские инструменты tools/agent/* целиком: invariants, mutate, repro, reviewer, run |
 | `test_alpha753_coverage_gaps.py` | 64 | Хвосты движка: quests (формат, слияние, apply_quest_events), state (списки, команды, умения), turns (пропуск проверки, лист персонажа) |
 | `test_alpha754_static_app_js.py` | 6 | Скрипт страницы вынесен в static/app.js: шаблон без inline-JS, один <script src>, /static/app.js отдаётся клиенту |
+| `test_alpha755_static_js.py` | 10 | Версия у скрипта (?v=APP_REVISION), шаг node --check в CI, прогон tests/js/app_logic.test.cjs |
+| `test_alpha755_build_release.py` | 20 | tools/build_release.py: имя выпуска из APP_REVISION, манифест sha256, zip с манифестом внутри, CLI |
+| `test_alpha755_coverage_campaign.py` | 63 | campaign.py: броски, часы, повестка, wait, контекст заметок и фактов; защита targets в pending_check |
+| `test_alpha755_coverage_state.py` | 44 | engine/state.py: письма, передачи, квитанции, снятие предметов, слияние листа |
+| `test_alpha755_coverage_eval.py` | 26 | eval/run.py: обрывы, не-объект, чужие типы, падение apply_state, отчёты, CLI |
+| `test_alpha755_coverage_app.py` | 32 | app.py: подсказки ошибок, параметры модели, откаты, gzip, окружение, присутствие, сохранения |
 | `test_alpha31_regression.py` | 15 | Regression cases found in the Alpha 3 audit, no paid model calls |
 | `test_alpha3_rules.py` | 8 | правила 3.x: сервер сам считает попадание, сопротивление, ману и кулдаун; чужую цель атаковать нельзя; профиль не принимает произвольные числа и кости |
 | `test_alpha4.py` | 8 | конструктор: пять типов чертежей за один ход, отклонённая формула не попадает в книгу рецептов, цена из живой сцены, подтверждение покупки |
@@ -129,6 +139,12 @@
     static/app.js — в шаблоне нет inline-скрипта, один <script src="/static/app.js">, скрипт
     на месте (2892 строки) и без Jinja, /static/app.js отдаётся клиенту; семь старых тестов
     читают шаблон и скрипт вместе.
+  * `test_alpha755_*.py` — новые в 7.5.5 (6 файлов, 195 тестов): static_js (версия скрипта,
+    node-проверки, CI), build_release (инструмент сборки выпуска), coverage_campaign,
+    coverage_state, coverage_eval, coverage_app (добор ветвей отказа до покрытия 94%).
+  * `tests/js/app_logic.test.cjs` — новый в 7.5.5: 29 проверок чистых функций static/app.js
+    в node (weaponDamageText, applyStatePatch, режимы, formatCoins, стихии).
+  * `tools/build_release.py` — новый в 7.5.5: манифест и zip выпуска одной командой.
   * `test_alpha7410_rolls_module.py` — обновлён в 7.5.0: проверка «в app.py нет правил
     кубиков, есть resolve_roll(» смотрит в web/chat.py — туда переехало тело /api/roll;
   * `test_alpha751_web_views.py` — новый в 7.5.1: 60 тестов на вьюхи web/ — страницы

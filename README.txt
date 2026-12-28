@@ -19,10 +19,11 @@
 2026-12-28 — выпуском 7.5.2 (APP_REVISION = "world-alpha7.5.2").
 2026-12-28 — выпуском 7.5.3 (APP_REVISION = "world-alpha7.5.3").
 2026-12-28 — выпуском 7.5.4 (APP_REVISION = "world-alpha7.5.4").
+2026-12-28 — выпуском 7.5.5 (APP_REVISION = "world-alpha7.5.5").
 Здесь в одном файле — всё, что раньше лежало отдельными файлами: README-alpha*.txt,
 README-FULL-PROJECT.txt и RELEASE-alpha*.txt. Документы идут от новых выпусков
 к старым и приведены дословно. Код и тесты — рядом, в полном архиве проекта;
-манифест в архиве один — текущего выпуска (manifest-alpha754-full-project.json), патчи и
+манифест в архиве один — текущего выпуска (manifest-alpha755-full-project.json), патчи и
 манифесты прошлых выпусков убраны (см. 7.4.35); ссылки на .patch в разделах до 7.4.35 —
 исторические, файлов по этим именам больше нет.
 
@@ -115,6 +116,7 @@ DC 10 на всех путях; мастер не может назначить 
 
 Оглавление
 ----------
+  Alpha 7.5.5 — сборка выпуска одной командой, версия у скрипта, node-проверки, покрытие 94%
   Alpha 7.5.4 — скрипт страницы в static/app.js (index.html 3398 -> 505 строк), requirements.txt
   Alpha 7.5.3 — тесты агента, покрытие 92% при пороге 90%, apply_quest_events по фазам
   Alpha 7.5.2 — покрытие хвостов движка и web/, порог 85%, аудит видит web/, prepare_narration по фазам
@@ -197,6 +199,77 @@ DC 10 на всех путях; мастер не может назначить 
   Alpha 5.9.2 — предмет в руках и деньги в кошельке
   Alpha 5.9.1 — тёзки в энциклопедии мира
   Alpha 5.9.0 — подсказка правил при спасброске от смерти
+
+
+================================================================================
+Alpha 7.5.5 — сборка выпуска одной командой, версия у скрипта, node-проверки, покрытие 94%
+================================================================================
+
+Выпуск про то, что осталось в списке после 7.5.4: скрипт страницы получил версию в адресе,
+в CI появились node-проверки, манифест и zip собираются одной командой, а покрытие выросло
+с 92% до 94%. Заодно починен IndexError в pending_check.
+
+Что было
+--------
+  * templates/index.html подключал /static/app.js без версии — после релиза браузер мог
+    держать старый скрипт в кэше;
+  * CI не проверял синтаксис и логику JS: ruff смотрит только Python;
+  * манифест и zip собирались разовым скриптом, инструмента в дереве не было;
+  * у скрипта не было своих тестов, а у app.py / eval/run.py / engine/state.py / campaign.py
+    оставались ветки без единого вызова (app.py 82%, eval/run.py 80%, state.py 90%,
+    campaign.py 91%);
+  * pending_check при «Брось урон. /roll 1d8» с серверным DC падал с IndexError: targets
+    пуст, а код брал targets[-1].
+
+Стало
+-----
+Версия скрипта:
+  * web/pages.py передаёт app_revision в шаблон; templates/index.html подключает
+    /static/app.js?v={{ app_revision }} — после релиза адрес меняется и кэш сбрасывается.
+
+node-проверки:
+  * tests/js/app_logic.test.cjs — 29 проверок чистых функций static/app.js (weaponDamageText,
+    applyStatePatch, режимы истории и содержания, formatCoins, таблица стихий); объявления
+    вынимаются из app.js по имени, в сам app.js правок не вносилось;
+  * .github/workflows/tests.yml — шаг «Скрипт страницы»: node --check static/app.js и
+    node tests/js/app_logic.test.cjs (после линтера, до eval).
+
+Сборка выпуска:
+  * tools/build_release.py — манифест sha256 и zip одной командой:
+    python3 tools/build_release.py [--built YYYY-MM-DD] [--no-zip];
+    ревизия из APP_REVISION (world-alpha7.5.5 -> alpha755), файлы через
+    git ls-files -co --exclude-standard, манифест входит в архив, но не перечисляет себя.
+
+Покрытие 94% (порог 92, было 90):
+  * tests/test_alpha755_coverage_campaign.py (63) — разбор бросков, часы, повестка, wait,
+    контекст заметок и фактов; заодно страховка targets в pending_check;
+  * tests/test_alpha755_coverage_state.py (44) — письма, передачи, квитанции, слияние;
+  * tests/test_alpha755_coverage_eval.py (26) — отказы стенда eval без сети и модели;
+  * tests/test_alpha755_coverage_app.py (32) — подсказки ошибок, параметры модели, gzip,
+    окружение, присутствие, сохранения;
+  * tests/test_alpha755_static_js.py (10) и tests/test_alpha755_build_release.py (20).
+
+Что меняется
+------------
+app.py — APP_REVISION = "world-alpha7.5.5".
+web/pages.py — app_revision в шаблон главной страницы.
+templates/index.html — <script src="/static/app.js?v={{ app_revision }}"></script>.
+campaign.py — pending_check: targets проверяется перед targets[-1] (IndexError).
+tools/build_release.py (новый) — сборка манифеста и zip.
+tests/js/app_logic.test.cjs (новый) — node-тесты логики скрипта.
+tests/test_alpha755_*.py (новые, 6 файлов) — 195 тестов.
+.github/workflows/tests.yml — шаг node-проверок; комментарий про fail_under = 92.
+.coveragerc — fail_under = 92, замер 94%.
+requirements.txt — шапка «прогнаны 2157 тестов (Alpha 7.5.5)».
+manifest-alpha755-full-project.json (новый) — собран tools/build_release.py.
+tests/test_alpha7435_repo_hygiene.py, tests/test_readme_single.py — знают про 7.5.5.
+tests/README.md — счётчики (110 файлов, 2157 тестов, 601 подтест), новые файлы, node-команда.
+
+Проверки
+--------
+2157 тестов и 601 подтест, покрытие 94% при пороге 92%, ruff чист, node --check и
+node tests/js/app_logic.test.cjs проходят, eval scripted совпал, сплошной аудит
+инвариантов по engine, app.py, campaign.py и web/ — без зацепок.
 
 
 ================================================================================

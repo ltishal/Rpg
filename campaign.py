@@ -252,7 +252,7 @@ def pending_check(reply, proposed=None, scene=None, *, defense_dc=None, check_dc
             return None
     if kind == "damage" and dc is not None:
         # The previous comparison can be quoted in a request for damage.
-        if not suggested and nearby.rfind("урон") < targets[-1].start():
+        if not suggested and targets and nearby.rfind("урон") < targets[-1].start():
             kind = "attack"
     if kind in {"check", "save"} and server_dc is not None:
         dc = server_dc

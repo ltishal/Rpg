@@ -32,7 +32,7 @@ class StaticAppJsTest(unittest.TestCase):
     def test_index_has_no_inline_script(self):
         text = HTML.read_text(encoding="utf-8")
         self.assertNotIn("<script>", text)
-        self.assertIn('<script src="/static/app.js"></script>', text)
+        self.assertIn('<script src="/static/app.js?v={{ app_revision }}"></script>', text)
 
     def test_index_has_only_the_external_script(self):
         text = HTML.read_text(encoding="utf-8")

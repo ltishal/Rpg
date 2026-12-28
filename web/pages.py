@@ -116,7 +116,8 @@ def index():
     visitor_id, presence = _H()._admit_visitor()
     if not presence["admitted"]:
         return _H()._presence_response(render_template("waiting.html", presence=presence), visitor_id, 503)
-    return _H()._presence_response(render_template("index.html", presence=presence), visitor_id)
+    return _H()._presence_response(render_template("index.html", presence=presence,
+                                                    app_revision=_H().APP_REVISION), visitor_id)
 
 @bp.route("/api/presence", methods=["POST"])
 def api_presence():
