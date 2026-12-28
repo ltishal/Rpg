@@ -1,4 +1,6 @@
 let messages = [], state = null, busy = false, draftTurn = null, partyRef = null, partyMemory = null;
+// Alpha 7.5.6: окно истории на сервере. messages — сообщения [historyStart, historyTotal).
+let historyStart = 0, historyTotal = 0;
 const chatEl = document.getElementById('chat');
 const inputEl = document.getElementById('input');
 const sendBtn = document.getElementById('send-btn');
@@ -112,7 +114,8 @@ const READY_WORLDS = [
 let saveWarning = false;
 function persist() {
   try {
-    localStorage.setItem(LS_KEY, JSON.stringify({messages, state, draftTurn, partyRef, partyMemory}));
+    localStorage.setItem(LS_KEY, JSON.stringify({messages, state, draftTurn, partyRef, partyMemory,
+      historyStart, historyTotal}));
     saveWarning = false;
   } catch (error) {
     if (!saveWarning) addMsg('system', 'Автосохранение недоступно. Проверьте сохранение партии через меню.');
@@ -437,6 +440,7 @@ async function startCharacterGame(character, world, scene) {
     }
   }
   messages = [];
+  historyStart = 0; historyTotal = 0;
   historyBase = null;
   stateBase = null;
   partyRef = null;
@@ -995,6 +999,13 @@ function partyPayload() {
   return {party_id: partyRef.id, revision: partyRef.revision};
 }
 
+// Alpha 7.5.6: снимок партии просим окном — остальное догружается страницами.
+// window=1 — то же окно, что видит мастер на ходе: его начало совпадает с history_offset.
+function historyWindow() { return deviceMode() === 'eco' ? 40 : 80; }
+function snapshotUrl(url) {
+  return url + (url.includes('?') ? '&' : '?') + 'window=1';
+}
+
 // Only a server-confirmed base may be extended. Never trust a restored local cache.
 let historyBase = null;
 let stateBase = null;
@@ -1008,13 +1019,13 @@ async function commitSnapshot(turnId) {
   const base = partyPayload();
   const prior = messages;
   const count = historyBase?.messages === prior && historyBase.id === base.party_id &&
-    historyBase.revision === base.revision ? prior.length : undefined;
+    historyBase.revision === base.revision ? historyStart + prior.length : undefined;
   const stateCount = stateBase?.state === state && stateBase.id === base.party_id &&
     stateBase.revision === base.revision ? base.revision : undefined;
   const result = await partyRequest('/api/state', {...base, request_id:turnId,
-    history_count:count, state_base:stateCount});
+    history_count:count, history_offset:historyStart, state_base:stateCount});
   if (result.id === base.party_id && Array.isArray(result.messages)) return result;
-  if (count !== undefined && prior === messages && prior.length === count &&
+  if (count !== undefined && prior === messages && prior.length + historyStart === count &&
       partyRef?.id === base.party_id && partyRef.revision === base.revision &&
       result.id === base.party_id && result.history_base === base.revision &&
       result.revision === base.revision + 1 && result.history_count === count &&
@@ -1027,16 +1038,21 @@ async function commitSnapshot(turnId) {
       typeof result.state_patch === 'object' && !Array.isArray(result.state_patch) &&
       Array.isArray(result.state_removed)
         ? applyStatePatch(state, result.state_patch, result.state_removed) : null);
-    if (nextState) return {...result, state: nextState, messages: prior.concat(result.appended)};
+    if (nextState) return {...result, state: nextState, messages: prior.concat(result.appended),
+      history_start: result.history_start ?? historyStart,
+      history_total: result.history_total ?? historyStart + prior.length + 2};
   }
   // Recover from a partial response without replaying the action or calling the model.
-  return partyRequest('/api/parties/' + base.party_id);
+  return partyRequest(snapshotUrl('/api/parties/' + base.party_id));
 }
 
 function useParty(snapshot, keepLocalDraft = false) {
   const sameBase = partyRef?.id === snapshot.id && partyRef?.revision === snapshot.revision;
   partyRef = {id: snapshot.id, revision: snapshot.revision};
   messages = snapshot.messages;
+  historyStart = Number.isInteger(snapshot.history_start) ? snapshot.history_start : 0;
+  historyTotal = Number.isInteger(snapshot.history_total) ? snapshot.history_total
+    : historyStart + messages.length;
   historyBase = {...partyRef, messages};
   state = snapshot.state;
   stateBase = {...partyRef, state};
@@ -1091,7 +1107,7 @@ async function restoreServerParty() {
   try {
     if (partyRef?.revision != null) {
       try {
-        const snapshot = await partyRequest('/api/parties/' + partyRef.id);
+        const snapshot = await partyRequest(snapshotUrl('/api/parties/' + partyRef.id));
         useParty(snapshot, true);
       } catch (error) {
         if (error.code !== 'party_missing' || !messages.length) throw error;
@@ -1240,7 +1256,7 @@ async function callAI(pending) {
     } else if (error.code === 'party_conflict' && partyRef) {
       try {
         const localAction = draftTurn?.action;
-        useParty(await partyRequest('/api/parties/' + partyRef.id));
+        useParty(await partyRequest(snapshotUrl('/api/parties/' + partyRef.id)));
         if (!draftTurn && localAction && !localAction.roll) inputEl.value = localAction.content;
         redrawParty();
         addMsg('system', 'Загружена актуальная версия партии.');
@@ -1844,7 +1860,7 @@ async function setDeathMode(mode) {
   if (busy || draftTurn) { alert('Сначала завершите текущий ход.'); return; }
   setTurnBusy(true);
   try {
-    const snapshot = await partyRequest('/api/parties/' + partyRef.id + '/death-mode', {
+    const snapshot = await partyRequest(snapshotUrl('/api/parties/' + partyRef.id + '/death-mode'), {
       revision: partyRef.revision, mode: mode,
     });
     useParty(snapshot);
@@ -1867,7 +1883,7 @@ async function setStoryMode(mode) {
     // Пока партии нет, режим не живёт в листе: сначала сохраняем партию, затем режим.
     // Поле story_mode принадлежит серверу — он его и нормализует, как режим смерти.
     if (!partyRef || partyRef.revision == null) await ensureParty();
-    const snapshot = await partyRequest('/api/parties/' + partyRef.id + '/story-mode', {
+    const snapshot = await partyRequest(snapshotUrl('/api/parties/' + partyRef.id + '/story-mode'), {
       revision: partyRef.revision, mode: mode,
     });
     useParty(snapshot);
@@ -1891,7 +1907,7 @@ async function setContentMode(mode) {
   setTurnBusy(true);
   try {
     if (!partyRef || partyRef.revision == null) await ensureParty();
-    const snapshot = await partyRequest('/api/parties/' + partyRef.id + '/content-mode', {
+    const snapshot = await partyRequest(snapshotUrl('/api/parties/' + partyRef.id + '/content-mode'), {
       revision: partyRef.revision, mode: wanted, consent: wanted === 'mature',
     });
     useParty(snapshot);
@@ -1980,7 +1996,7 @@ async function chooseDeath(choice) {
   if (!state || busy) return;
   setTurnBusy(true);
   try {
-    const snapshot = await partyRequest('/api/parties/' + partyRef.id + '/death-choice', {
+    const snapshot = await partyRequest(snapshotUrl('/api/parties/' + partyRef.id + '/death-choice'), {
       revision: partyRef.revision, choice: choice,
     });
     deathChoiceShown = null;
@@ -2114,7 +2130,7 @@ async function doNotes() {
     setTurnBusy(true);
     try {
       await ensureParty();
-      const snapshot = await partyRequest('/api/parties/' + partyRef.id + '/notes', {
+      const snapshot = await partyRequest(snapshotUrl('/api/parties/' + partyRef.id + '/notes'), {
         revision: partyRef.revision, id, action,
       });
       const expanded = new Set(notes.filter(note => note._expanded).map(note => note.id));
@@ -2412,7 +2428,7 @@ async function doLoad(name) {
     setTurnBusy(true);
     if (messages.length && partyRef?.revision == null) await ensureParty();
     const snapshot = typeof name === 'object'
-      ? await partyRequest('/api/parties/' + name.id)
+      ? await partyRequest(snapshotUrl('/api/parties/' + name.id))
       : await importParty(await partyRequest('/api/load/' + encodeURIComponent(name)));
     resetSession();
     useParty(snapshot);
@@ -2587,16 +2603,16 @@ function doHelp() {
 
 function renderAll() {
   chatEl.innerHTML = '';
-  const source = messages;
-  const batch = deviceMode() === 'eco' ? 40 : 80;
+  let source = messages;
+  const batch = historyWindow();
   let start = Math.max(0, source.length - batch);
   const earlier = document.createElement('button');
   earlier.className = 'btn';
   earlier.id = 'earlier-history';
-  function draw(from, to) {
+  function draw(from, to, list = source, tail = null) {
     drawingHistory = true;
     try {
-      source.slice(from, to).forEach(m => {
+      (tail || list.slice(from, to)).forEach(m => {
     if (m.role === 'user') {
       if (m.roll || m.content.startsWith('[[БРОСОК]]')) showRoll(m);
       else if (m.content === '/cancel-check') addMsg('user', 'Отказываюсь от проверки.');
@@ -2609,26 +2625,62 @@ function renderAll() {
       });
     } finally { drawingHistory = false; }
   }
+  // Alpha 7.5.6: страницы старше окна догружаются с сервера, а не хранятся в браузере целиком.
   function updateButton() {
-    earlier.textContent = 'Показать предыдущие сообщения (' + start + ')';
-    if (!start) earlier.remove();
+    const total = historyStart + start;
+    earlier.textContent = 'Показать предыдущие сообщения (' + total + ')';
+    if (!total) earlier.remove();
+    earlier.disabled = false;
   }
-  if (start) {
+  function prepend(newMessages, newStart) {
+    const anchor = earlier.nextElementSibling;
+    const oldY = anchor?.getBoundingClientRect().top;
+    const before = messages;
+    messages = newMessages.concat(before);
+    source = messages;
+    historyStart = newStart;
+    historyBase = {...partyRef, messages};
+    persist();
+    const from = source.length;
+    draw(from, from + newMessages.length, before, newMessages);
+    const fragment = document.createDocumentFragment();
+    const last = earlier;
+    while (last.nextSibling) fragment.appendChild(last.nextSibling);
+    earlier.after(fragment);
+    start = 0;
+    updateButton();
+    if (anchor) chatEl.scrollTop += anchor.getBoundingClientRect().top - oldY;
+  }
+  if (start || historyStart) {
     chatEl.appendChild(earlier);
     updateButton();
-    earlier.onclick = () => {
-      if (source !== messages) return;
-      const anchor = earlier.nextElementSibling;
-      const oldY = anchor?.getBoundingClientRect().top;
-      const from = Math.max(0, start - batch);
-      const last = chatEl.lastChild;
-      draw(from, start);
-      const fragment = document.createDocumentFragment();
-      while (last.nextSibling) fragment.appendChild(last.nextSibling);
-      earlier.after(fragment);
-      start = from;
-      updateButton();
-      if (anchor) chatEl.scrollTop += anchor.getBoundingClientRect().top - oldY;
+    earlier.onclick = async () => {
+      if (source !== messages || earlier.disabled) return;
+      if (start) {
+        const anchor = earlier.nextElementSibling;
+        const oldY = anchor?.getBoundingClientRect().top;
+        const from = Math.max(0, start - batch);
+        const last = chatEl.lastChild;
+        draw(from, start);
+        const fragment = document.createDocumentFragment();
+        while (last.nextSibling) fragment.appendChild(last.nextSibling);
+        earlier.after(fragment);
+        start = from;
+        updateButton();
+        if (anchor) chatEl.scrollTop += anchor.getBoundingClientRect().top - oldY;
+        return;
+      }
+      if (!partyRef || historyStart <= 0) return;
+      earlier.disabled = true;
+      try {
+        const page = await partyRequest('/api/parties/' + partyRef.id + '/history?before='
+          + historyStart + '&limit=' + batch);
+        if (source !== messages) return;
+        prepend(page.messages || [], page.start ?? 0);
+      } catch (error) {
+        updateButton();
+        addMsg('system', 'Не удалось загрузить старые сообщения: ' + error.message);
+      }
     };
   }
   draw(start, source.length);
@@ -2831,6 +2883,9 @@ function init() {
   const saved = restore();
   if (saved && (saved.messages.length || saved.draftTurn || saved.partyRef)) {
     messages = saved.messages;
+    historyStart = Number.isInteger(saved.historyStart) ? saved.historyStart : 0;
+    historyTotal = Number.isInteger(saved.historyTotal) ? saved.historyTotal
+      : historyStart + messages.length;
     partyRef = saved.partyRef || null;
     partyMemory = saved.partyMemory || null;
     draftTurn = saved.draftTurn || null;

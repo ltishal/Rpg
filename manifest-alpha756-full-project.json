@@ -1,7 +1,7 @@
 {
-  "archive": "alpha755-full-project.zip",
+  "archive": "alpha756-full-project.zip",
   "built": "2026-12-28",
-  "app_revision": "world-alpha7.5.5",
+  "app_revision": "world-alpha7.5.6",
   "files": [
     {
       "path": ".coveragerc",
@@ -30,13 +30,13 @@
     },
     {
       "path": "README.txt",
-      "size": 413531,
-      "sha256": "9f1f9829c755ba5abd1f79bb05268ca1a5014f8f8bb47a17c179e693a91f1c1b"
+      "size": 421230,
+      "sha256": "95309da8b9f60cafa76d96aedaa79187c112c4472d51fbe1d61894763633d0e5"
     },
     {
       "path": "app.py",
-      "size": 84186,
-      "sha256": "36644c61ce4f916f44ff2769df46a7c48b58257e29a212e45f8cb4bfb4632c8a"
+      "size": 86278,
+      "sha256": "23f91d11d21fd7dc8c3ad2f6afb4620e8eb2c81a167049e6eeaac86b5a53e304"
     },
     {
       "path": "campaign.py",
@@ -134,9 +134,19 @@
       "sha256": "0370d622d2bfa54b455f895df2a1c849c5492768022285b7f168ad8ce813bc29"
     },
     {
+      "path": "engine/history.py",
+      "size": 4438,
+      "sha256": "a8a46906388bfb7705f80da046ea0576d67b7e4115b283c9cbaf6c7a479fdfa0"
+    },
+    {
       "path": "engine/journal.py",
       "size": 10536,
       "sha256": "8e51abb09e299970358ff0acc26ffdab80a69902b48a8bc4073fb7d5d202328b"
+    },
+    {
+      "path": "engine/key_events.py",
+      "size": 5467,
+      "sha256": "e32cfe25bd1ed74a8548eaff8463094cec497e6a393125eef9483cebb66dc459"
     },
     {
       "path": "engine/memory.py",
@@ -147,6 +157,16 @@
       "path": "engine/morph.py",
       "size": 7933,
       "sha256": "80aee49b3e736fb2342bdcc7ec91c3f04583163c9353a0ee3707972e294b0aa6"
+    },
+    {
+      "path": "engine/obligations.py",
+      "size": 7308,
+      "sha256": "4b61c664205b0450f86ed0d97a3d002fdcedc0f08fd3c732cf542170d755ba01"
+    },
+    {
+      "path": "engine/prep.py",
+      "size": 2206,
+      "sha256": "1f9a821a88232f95f53fda7e78bd61ddecc07b2714ff92a46e524c10056e6772"
     },
     {
       "path": "engine/provider.py",
@@ -162,6 +182,11 @@
       "path": "engine/rejections.py",
       "size": 4574,
       "sha256": "f6ddedf4d8d21b575b6b89150aef4891d7422b646a0ab9e820b2b49046756f27"
+    },
+    {
+      "path": "engine/relations.py",
+      "size": 4878,
+      "sha256": "5b371a97c28a927bf6f00d34f03b07103e92fa13f818361c5a66c6745fef5c69"
     },
     {
       "path": "engine/repair.py",
@@ -185,8 +210,8 @@
     },
     {
       "path": "engine/state.py",
-      "size": 121128,
-      "sha256": "2f466a8d33e863fbb8ca104eef805e5f05b72ebbb7a0917530006d2e126d0536"
+      "size": 124822,
+      "sha256": "3ef2ac4066a008df7541b728676818d6d71abfc07404a09f3b8913ce384757d8"
     },
     {
       "path": "engine/story_mode.py",
@@ -195,18 +220,18 @@
     },
     {
       "path": "engine/token_policy.py",
-      "size": 17069,
-      "sha256": "e2309f0984837a8d56f00e77bb2470bc0b17a63983e657c43bb3153c4216a8ec"
+      "size": 19314,
+      "sha256": "324b8124f329c703b8dbccf2d4627bf177cd14a1952f03d1ac84395dd3a2b151"
     },
     {
       "path": "engine/turn_protocol.py",
-      "size": 22534,
-      "sha256": "5bad72491ef13fa409e79c437c5ca1b94874e5a3886f898baa6708ead7b310d6"
+      "size": 22104,
+      "sha256": "08b3db518da3fd5aada1de00c49eea2067e9ed26df20066b4745397387f492d8"
     },
     {
       "path": "engine/turns.py",
-      "size": 99254,
-      "sha256": "a479c8df41a46d9536565a3fa37fb99f35ceb2d7092ccfc624c832a46ccf29ec"
+      "size": 100373,
+      "sha256": "e7dcfc8811594beec6fa9c0cf917eb4f858ba262bfdda237d0c33f288702d571"
     },
     {
       "path": "engine/victory.py",
@@ -260,8 +285,8 @@
     },
     {
       "path": "party_store.py",
-      "size": 21143,
-      "sha256": "0df3244e9e382b96932ad321c61dd5a864ad9f4d9a0ab0b642db9dbeb104c458"
+      "size": 30888,
+      "sha256": "9b524cdc88c6fc1e4c5b90c1d8e6903721264e83664656059ae3a4a7705b1764"
     },
     {
       "path": "railway.json",
@@ -271,7 +296,7 @@
     {
       "path": "requirements.txt",
       "size": 482,
-      "sha256": "6564721c8685a19a6f6f6f0b84e1145b49831b15ab6422e496f49a751ba8d65d"
+      "sha256": "2964a18a652d9c7435e63db68894da8d9dcd2bde856366f17c1050ccb0b1ce6d"
     },
     {
       "path": "ruff.toml",
@@ -285,8 +310,8 @@
     },
     {
       "path": "static/app.js",
-      "size": 150210,
-      "sha256": "85fe48d36e527445a24963e04c65928ca78ec19191c1ce73fbaa80a3ec6e5b57"
+      "size": 153233,
+      "sha256": "1f265fb174416338d3d5a91dd357e726d826b7b3ed5d9b7658be9871205e0d03"
     },
     {
       "path": "static/codex-72.js",
@@ -315,8 +340,8 @@
     },
     {
       "path": "tests/README.md",
-      "size": 22709,
-      "sha256": "f9cc8873ff0c205e5f947b3a1ff5be6657c3f4ef4b01f1cb80cefe010d830431"
+      "size": 23618,
+      "sha256": "117bf4fb1d6bf0573e1a38e869f8f638fe2541ece4eb728a41b5ec2f7c0e27e9"
     },
     {
       "path": "tests/js/app_logic.test.cjs",
@@ -736,7 +761,7 @@
     {
       "path": "tests/test_alpha7435_repo_hygiene.py",
       "size": 3428,
-      "sha256": "db8beac054f00bd656e99024dacc78feee4a152d40fa4e0b5ab205aac55cda7e"
+      "sha256": "af64bd4369aea864d96e40bf2bfda7a8236be67800514521e2b27c10b11708f8"
     },
     {
       "path": "tests/test_alpha7435_turn_hotpath.py",
@@ -839,6 +864,16 @@
       "sha256": "e2e70664b8241e7d6b7244e101431f701485a06e3a966a3ae68c6962ff095ec6"
     },
     {
+      "path": "tests/test_alpha756_history_window.py",
+      "size": 11552,
+      "sha256": "1e82592e0a2c7b574b0a6f51e368e05007da482b0a85ba6d19c544a7eda81366"
+    },
+    {
+      "path": "tests/test_alpha756_memory.py",
+      "size": 19407,
+      "sha256": "951c01d965592534dc2ce4412e221a2a7eb14f143439fe7ff2f514975491efeb"
+    },
+    {
       "path": "tests/test_campaign.py",
       "size": 13931,
       "sha256": "8c0d05b4d67b382c29ce8afb3f22ca137d6c9cb2eed69e671b2890326f02e7f4"
@@ -871,7 +906,7 @@
     {
       "path": "tests/test_readme_single.py",
       "size": 2795,
-      "sha256": "546617b8d873f4bfdfb9c8c87ccc383f45299e79af0d2849f3cc3baa3a311fd1"
+      "sha256": "c64a442f56117da43321e5b33c2093ca329c6e135e6ce5e4f8463ffa7fef70a9"
     },
     {
       "path": "token_usage.py",
@@ -980,8 +1015,8 @@
     },
     {
       "path": "web/chat.py",
-      "size": 13640,
-      "sha256": "5bc0d7659387c89059ca6dbd2cd4c44f0a27dcd303ea6def0f456de60aedf53d"
+      "size": 13766,
+      "sha256": "444fc3b0e14694e913133ffc83cdad44fc72f251ba6642c52f52bf7ca1a6ef21"
     },
     {
       "path": "web/pages.py",
@@ -990,8 +1025,8 @@
     },
     {
       "path": "web/parties.py",
-      "size": 8485,
-      "sha256": "21dd45d7ddcb58c349dda1372a603433dd8c53aab8d39d3550d037eafae22128"
+      "size": 10120,
+      "sha256": "cb42e8b9f3881f650006723b8d88f14565edf67492bf2ad3a36b042a90896f25"
     },
     {
       "path": "web/saves.py",

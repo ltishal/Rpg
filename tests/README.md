@@ -1,7 +1,7 @@
 # tests/ — индекс тестов
 
-Всё, что проверяет проект, лежит здесь: 110 файлов `test_*.py`, на Alpha 7.5.5 —
-2157 тестов и 601 подтест, около 34 секунд на прогон. Сеть и ключи не нужны:
+Всё, что проверяет проект, лежит здесь: 112 файлов `test_*.py`, на Alpha 7.5.6 —
+2210 тестов и 601 подтест, около 34 секунд на прогон. Сеть и ключи не нужны:
 модель везде подменяется заглушкой, eval идёт с `--provider scripted`.
 
 ## Запуск
@@ -33,6 +33,8 @@
 | `test_alpha753_agent_tools.py` | 90 | Агентские инструменты tools/agent/* целиком: invariants, mutate, repro, reviewer, run |
 | `test_alpha753_coverage_gaps.py` | 64 | Хвосты движка: quests (формат, слияние, apply_quest_events), state (списки, команды, умения), turns (пропуск проверки, лист персонажа) |
 | `test_alpha754_static_app_js.py` | 6 | Скрипт страницы вынесен в static/app.js: шаблон без inline-JS, один <script src>, /static/app.js отдаётся клиенту |
+| `test_alpha756_history_window.py` | 18 | Окно истории на сервере: страницы `/api/parties/<id>/history`, `?tail`/`?window`, быстрый путь коммита с `history_offset`, строки клиента в static/app.js |
+| `test_alpha756_memory.py` | 35 | Память 7.5.6: ключевые события, обещания и долги, память отношений NPC, кэш подготовки, оценка токенов и fit_context |
 | `test_alpha755_static_js.py` | 10 | Версия у скрипта (?v=APP_REVISION), шаг node --check в CI, прогон tests/js/app_logic.test.cjs |
 | `test_alpha755_build_release.py` | 20 | tools/build_release.py: имя выпуска из APP_REVISION, манифест sha256, zip с манифестом внутри, CLI |
 | `test_alpha755_coverage_campaign.py` | 63 | campaign.py: броски, часы, повестка, wait, контекст заметок и фактов; защита targets в pending_check |
@@ -139,6 +141,9 @@
     static/app.js — в шаблоне нет inline-скрипта, один <script src="/static/app.js">, скрипт
     на месте (2892 строки) и без Jinja, /static/app.js отдаётся клиенту; семь старых тестов
     читают шаблон и скрипт вместе.
+  * `test_alpha756_history_window.py`, `test_alpha756_memory.py` — новые в 7.5.6 (2 файла, 53 теста):
+    окно истории и постраничная выдача, постоянная память событий, обещания и долги, память отношений NPC,
+    кэш подготовки состояния и потолок контекста по токенам.
   * `test_alpha755_*.py` — новые в 7.5.5 (6 файлов, 195 тестов): static_js (версия скрипта,
     node-проверки, CI), build_release (инструмент сборки выпуска), coverage_campaign,
     coverage_state, coverage_eval, coverage_app (добор ветвей отказа до покрытия 94%).

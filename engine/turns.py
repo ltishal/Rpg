@@ -4,8 +4,10 @@ import re
 import sqlite3
 import os
 from engine.associations import select_memory
-from engine import token_policy
+from engine import token_policy, prep
+from engine import key_events, obligations, relations
 from engine.context_policy import MEMORY_RULE, QUIET_RULE, quiet_turn
+
 
 from campaign import (
     active_check, campaign_minute, check_instructions_in_card, clock_label, facts_context,
@@ -53,6 +55,13 @@ from engine import damage_log
 from engine.world import NPC_CONTINUITY_PROMPT, WORLD_PROMPT, npc_damage, records, world_context
 from party_store import PartyConflict
 from time import perf_counter
+
+# Alpha 7.5.6: проекции листа, которые считаются несколько раз за ход.
+_EFFECTS_MEMO = prep.Memo(
+    lambda effects, minute: effect_context({"active_effects": effects, "world_minute": minute}))
+_DAMAGE_MEMO = prep.Memo(lambda entries: damage_log.context({"damage_log": entries}))
+_QUESTS_MEMO = prep.Memo(lambda quests, awards, paid: quest_context(quests, awards, paid))
+_ABILITIES_MEMO = prep.Memo(normalize_abilities)
 
 
 ASSOCIATIVE_MEMORY = os.getenv("ASSOCIATIVE_MEMORY", "1") != "0"
@@ -544,9 +553,14 @@ def _fill_memory_and_scene(state_context, game_state, query, check, setup_turn, 
         state_context["journal"] = notes_context(game_state.get("notes"), lookup)
     state_context["world_entities"] = world_context(
         game_state, lookup, player_query=query, association_scores=scores)
-    state_context["active_effects"] = effect_context(game_state)
+    state_context["active_effects"] = _EFFECTS_MEMO(game_state.get("active_effects"),
+                                                     game_state.get("world_minute"))
     # Журнал урона: хвост последних попаданий (кто, сколько, чем, когда). Пишет движок.
-    state_context["damage_log"] = damage_log.context(game_state)
+    state_context["damage_log"] = _DAMAGE_MEMO(game_state.get("damage_log"))
+    # Alpha 7.5.6: постоянная память событий, обещания/долги и отношения NPC.
+    state_context["key_events"] = key_events.context(game_state.get("key_events"), lookup)
+    state_context["obligations"] = obligations.context(game_state.get("obligations"), lookup)
+    state_context["relationships"] = relations.context(game_state.get("relationships"), lookup)
     resolutions = [message["resolution"][:220] for message in history[-32:]
                    if message.get("role") == "assistant" and isinstance(message.get("resolution"), str)
                    and any(marker in message["resolution"] for marker in ("Отклонено:", "Размен выполнен:", "Куплено:"))]
@@ -610,11 +624,11 @@ def _fill_character_sheet(state_context, game_state, setup_turn, next_upgrade_le
     """Лист героя: уровень, квесты, способности, инвентарь, оружие, навыки."""
     if next_upgrade_level is not None:
         state_context["next_upgrade_level"] = next_upgrade_level
-    quests = quest_context(game_state.get("quests"), game_state.get("quest_xp_awards"),
-                           game_state.get("quest_xp_paid_ids"))
+    quests = _QUESTS_MEMO(game_state.get("quests"), game_state.get("quest_xp_awards"),
+                          game_state.get("quest_xp_paid_ids"))
     if quests:
         state_context["quests"] = quests
-    abilities = normalize_abilities(game_state.get("abilities"))
+    abilities = _ABILITIES_MEMO(game_state.get("abilities"))
     if abilities:
         known_abilities = []
         descriptions_left = 720
@@ -708,7 +722,8 @@ def _assemble_narration(messages, state_note, projected, mode, tail_rules, lengt
         messages[0]["content"] += "\n\n" + PROTOCOL_PROMPT + WORLD_PROMPT
     else:
         messages[0]["content"] += "\nУчитывай active_effects; тики рассчитывает сервер. Используй npc_rule_effect как окончательный результат урона существу, если он указан."
-    return messages
+    # Alpha 7.5.6: контекст не выходит за бюджет токенов — старые реплики уходят первыми.
+    return token_policy.fit_context(messages)
 
 
 def prepare_narration(messages, game_state, action, check, result, *,
@@ -989,15 +1004,7 @@ def with_combat_header(chunks, game_state):
 # видел подтверждённый результат хода. Изредка модель копирует её в собственный ответ (6 ходов
 # из 332 в журнале 7.4.25): в сохранённом ответе, окне истории и журнале её быть не должно.
 # Срезаем строку с меткой — и всё, что модель написала в ней после неё.
-ENGINE_TAG = re.compile(r"[ \t]*(?:\*{0,2}\[?Итог\s+движка\]?\*{0,2})[^\n]*")
-
-
-def strip_engine_tag(content):
-    """Убрать из ответа мастера служебную строку «[Итог движка] …», если модель её дописала."""
-    if not isinstance(content, str) or "Итог" not in content or "движка" not in content:
-        return content
-    cleaned = ENGINE_TAG.sub("", content).rstrip()
-    return cleaned if cleaned != content else content
+from engine.history import ENGINE_TAG, strip_engine_tag  # noqa: F401 — реэкспорт для старых импортов
 
 
 def stage_narration(chunks, *, party, parties, owner, request_id, action, inline_data, logger):
@@ -1109,6 +1116,7 @@ def commit_party_turn(parties, owner, party_id, revision, request_id, *,
     # Ответ мог прийти из старого стейджа (до 7.4.26) — чистим метку и здесь.
     if isinstance(draft.get("reply"), dict) and isinstance(draft["reply"].get("content"), str):
         draft["reply"] = {**draft["reply"], "content": strip_engine_tag(draft["reply"]["content"])}
+    history_start = party.get("history_start", 0)
     history = party["messages"] + [draft["action"], draft["reply"]]
     state = party["state"]
     delta = draft["reply"].get("_state_delta") if inline_state_enabled else None
@@ -1125,7 +1133,8 @@ def commit_party_turn(parties, owner, party_id, revision, request_id, *,
     elif delta is not None:
         try:
             updated = extract_state(history, state, request_id, roll, inline_delta=delta,
-                                    rejected=rejected, party_id=party_id)
+                                    rejected=rejected, party_id=party_id,
+                                    history_start=history_start)
             print(f"[state] mode=inline turn={request_id}", flush=True)
         except (StateUnavailable, ValueError, TypeError, KeyError, AttributeError):
             logger.warning("state_mode=fallback turn=%s", request_id)
@@ -1134,7 +1143,7 @@ def commit_party_turn(parties, owner, party_id, revision, request_id, *,
             # paid request, so the turn has to stay distinguishable from a plain extract.
             updated = extract_state(history, state, request_id, roll, rejected=rejected,
                                     reject_reason=rejection_reason, mode="fallback",
-                                    party_id=party_id)
+                                    party_id=party_id, history_start=history_start)
     else:
         # Inline was enabled but produced no applicable delta at all (no block, a broken one,
         # or a model that answered nothing): extraction is the safety net, not the normal path.
@@ -1143,7 +1152,8 @@ def commit_party_turn(parties, owner, party_id, revision, request_id, *,
         updated = extract_state(history, state, request_id, roll,
                                 rejected=rejected if fallback else None,
                                 reject_reason=rejection_reason if fallback else None,
-                                mode="fallback" if fallback else None, party_id=party_id)
+                                mode="fallback" if fallback else None, party_id=party_id,
+                                history_start=history_start)
     # Смерть приходит и мимо apply_state: бой по серверной команде и эффекты
     # правят hp напрямую. Без этой строки герой оставался на нуле без статуса,
     # и режим смерти не срабатывал.
@@ -1218,7 +1228,7 @@ def commit_party_turn(parties, owner, party_id, revision, request_id, *,
     if next_check and next_check.get("id") != (prior_check or {}).get("id"):
         reply["content"] = check_instructions_in_card(reply["content"], next_check)
     if reply["content"] != draft["reply"]["content"]:
-        reply["event_id"] = message_event_id(draft["reply"], len(history) - 1)
+        reply["event_id"] = message_event_id(draft["reply"], history_start + len(history) - 1)
     previous_events = {event.get("id") for event in (state.get("agenda") or [])
                        if isinstance(event, dict) and event.get("status") == "resolved"}
     for event in updated.get("agenda") or []:
@@ -1231,9 +1241,9 @@ def commit_party_turn(parties, owner, party_id, revision, request_id, *,
     if details and state.get("race") and state.get("class") and not state.get("character_setup_pending"):
         reply["resolution"] = " · ".join(details)
     saved = parties.commit(owner, party_id, revision, request_id, updated, reply,
-                           base_messages=party["messages"])
+                           base_messages=party["messages"], history_start=history_start)
     try:
-        schedule_summary(saved["messages"], "", request_id, party_id)
+        schedule_summary(saved["messages"], "", request_id, party_id, saved.get("history_start", 0))
     except sqlite3.Error:
         logger.warning("Не удалось запланировать обновление памяти партии")
     return saved

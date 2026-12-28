@@ -53,9 +53,46 @@ def api_parties():
     except ValueError as exc:
         return _H().jsonify({"error": str(exc)}), 400
 
+def _positive_arg(name, *, allow_zero=False):
+    raw = _H().request.args.get(name)
+    if raw is None or raw == "":
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"Параметр {name} должен быть целым числом.") from None
+    if value < 0 or (value == 0 and not allow_zero):
+        raise ValueError(f"Параметр {name} должен быть положительным.")
+    return value
+
+
 @bp.route("/api/parties/<party_id>")
 def api_party(party_id):
-    return _H()._snapshot_response(_H().PARTIES.get(_H()._owner(), party_id))
+    try:
+        tail = _positive_arg("tail")
+    except ValueError as exc:
+        return _H().jsonify({"error": str(exc)}), 400
+    window = _H().request.args.get("window") in ("1", "true")
+    return _H()._snapshot_response(_H().PARTIES.get(_H()._owner(), party_id, tail=tail,
+                                                     window=window))
+
+
+@bp.route("/api/parties/<party_id>/history")
+def api_party_history(party_id):
+    """Страница истории партии: ?before=<номер>&limit=<сколько>.
+
+    Обычный ход читает только окно истории; ранние ходы клиент догружает страницами.
+    before — позиция, до которой (не включая её) берётся страница; без него — хвост.
+    """
+    try:
+        before = _positive_arg("before", allow_zero=True)
+        limit = _positive_arg("limit")
+        page = _H().PARTIES.history_page(_H()._owner(), party_id, before=before, limit=limit)
+    except ValueError as exc:
+        return _H().jsonify({"error": str(exc)}), 400
+    response = _H().jsonify(page)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 @bp.route("/api/parties/<party_id>", methods=["DELETE"])
 def api_party_delete(party_id):

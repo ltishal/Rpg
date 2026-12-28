@@ -9,6 +9,7 @@ from engine.death import (END, NEW_LIFE, REWIND, REWIND_LIMIT,
                           REWIND_SILENCE, death_choice_pending, is_finished,
                           resolve, rewinds_left)
 from engine.content_mode import CONSENT_REQUIRED, MATURE, consent_record, normalize_content_mode
+from engine.history import HISTORY_BATCH, dialogue_chars, window_start
 
 
 class PartyMissing(Exception):
@@ -56,7 +57,51 @@ class PartyStore:
                     ON party_turn(party_id, committed_revision);
                 CREATE UNIQUE INDEX IF NOT EXISTS party_pending_turn
                     ON party_turn(party_id, base_revision) WHERE committed_revision IS NULL;
+                CREATE TABLE IF NOT EXISTS party_message (
+                    party_id TEXT NOT NULL REFERENCES party(id) ON DELETE CASCADE,
+                    seq INTEGER NOT NULL,
+                    message TEXT NOT NULL,
+                    chars INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY(party_id, seq)
+                );
             """)
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(party_turn)")}
+            with db:
+                if "action_chars" not in columns:
+                    db.execute("ALTER TABLE party_turn ADD COLUMN action_chars INTEGER")
+                if "reply_chars" not in columns:
+                    db.execute("ALTER TABLE party_turn ADD COLUMN reply_chars INTEGER")
+                self._migrate_history(db)
+
+    @staticmethod
+    def _migrate_history(db):
+        """Старые партии: базовые сообщения из JSON-колонки — в строки party_message.
+
+        До 7.5.6 базовая история лежала одним JSON-полем party.history, и любой ход
+        разбирал её целиком. После переноса поле пустое ('[]'), а реплики читаются
+        построчно. Длины реплик у старых ходов считаются один раз при обновлении.
+        """
+        for row in db.execute("SELECT id, history FROM party WHERE history != '[]'").fetchall():
+            try:
+                messages = json.loads(row["history"])
+            except ValueError:
+                continue
+            if not isinstance(messages, list):
+                continue
+            db.executemany("""INSERT OR REPLACE INTO party_message(party_id,seq,message,chars)
+                              VALUES(?,?,?,?)""",
+                           [(row["id"], seq, _encode(message), dialogue_chars(message))
+                            for seq, message in enumerate(messages)])
+            db.execute("UPDATE party SET history='[]' WHERE id=?", (row["id"],))
+        rows = db.execute("""SELECT party_id, id, action, reply FROM party_turn
+                             WHERE action_chars IS NULL OR reply_chars IS NULL""").fetchall()
+        for row in rows:
+            try:
+                action, reply = json.loads(row["action"]), json.loads(row["reply"])
+            except ValueError:
+                continue
+            db.execute("UPDATE party_turn SET action_chars=?,reply_chars=? WHERE party_id=? AND id=?",
+                       (dialogue_chars(action), dialogue_chars(reply), row["party_id"], row["id"]))
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=5)
@@ -92,14 +137,88 @@ class PartyStore:
                 "action": json.loads(row["action"]), "reply": json.loads(row["reply"]),
                 "committed_revision": row["committed_revision"]}
 
-    def _snapshot(self, db, row, *, history=None):
+    @staticmethod
+    def _counts(db, party_id):
+        """Сколько базовых сообщений и завершённых ходов — без чтения истории."""
+        base = db.execute("SELECT COUNT(*) FROM party_message WHERE party_id=?",
+                          (party_id,)).fetchone()[0]
+        turns = db.execute("""SELECT COUNT(*) FROM party_turn WHERE party_id=?
+                              AND committed_revision IS NOT NULL""", (party_id,)).fetchone()[0]
+        return base, turns
+
+    @staticmethod
+    def _slice(db, party_id, start, end, base_count, turn_count):
+        """Сообщения [start, end) из базы: только нужные строки, не вся история."""
+        out = []
+        if start < end and start < base_count:
+            rows = db.execute("""SELECT message FROM party_message WHERE party_id=?
+                                 AND seq>=? AND seq<? ORDER BY seq""",
+                              (party_id, start, min(end, base_count))).fetchall()
+            out.extend(json.loads(row["message"]) for row in rows)
+        if end > base_count and turn_count:
+            first = (start - base_count) // 2 if start > base_count else 0
+            last = min(turn_count, (end - base_count + 1) // 2)
+            if last > first:
+                rows = db.execute("""SELECT action, reply FROM party_turn WHERE party_id=?
+                                     AND committed_revision IS NOT NULL
+                                     ORDER BY committed_revision LIMIT ? OFFSET ?""",
+                                  (party_id, last - first, first)).fetchall()
+                turns = []
+                for row in rows:
+                    turns.append(json.loads(row["action"]))
+                    turns.append(json.loads(row["reply"]))
+                offset = max(0, start - (base_count + 2 * first))
+                need = end - max(start, base_count)
+                out.extend(turns[offset:offset + need])
+        return out
+
+    @staticmethod
+    def _chars(db, party_id, start, base_count, turn_count):
+        """Длины реплик диалога [start, total) — числа без чтения текстов."""
+        lengths = []
+        if start < base_count:
+            rows = db.execute("""SELECT chars FROM party_message WHERE party_id=?
+                                 AND seq>=? ORDER BY seq""", (party_id, start)).fetchall()
+            lengths.extend(row["chars"] for row in rows)
+            first = 0
+        else:
+            first = (start - base_count) // 2
+        if turn_count > first:
+            rows = db.execute("""SELECT action_chars, reply_chars FROM party_turn WHERE party_id=?
+                                 AND committed_revision IS NOT NULL
+                                 ORDER BY committed_revision LIMIT ? OFFSET ?""",
+                              (party_id, turn_count - first, first)).fetchall()
+            turns = []
+            for row in rows:
+                turns.extend((row["action_chars"] or 0, row["reply_chars"] or 0))
+            if start > base_count:
+                turns = turns[(start - base_count) - 2 * first:]
+            lengths.extend(turns)
+        return lengths
+
+    def _turn_start(self, db, row):
+        """Начало окна истории для обычного хода: только числа, без чтения старых реплик."""
+        base_count, turn_count = self._counts(db, row["id"])
+        total = base_count + 2 * turn_count
+        folded = row["folded"] if isinstance(row["folded"], int) else 0
+        dialogue_total = total + 1
+        floor = max(0, min(folded, dialogue_total - 3))
+        start = ((floor + HISTORY_BATCH - 1) // HISTORY_BATCH) * HISTORY_BATCH
+        if start >= dialogue_total:
+            return total
+        lengths = self._chars(db, row["id"], start, base_count, turn_count)
+        return start + window_start(lengths, 0)
+
+    def _window_snapshot(self, db, row):
+        """Снимок с тем же окном, что видит мастер: history_start совпадает с ходом."""
+        return self._snapshot(db, row, start=self._turn_start(db, row))
+
+    def _snapshot(self, db, row, *, history=None, start=0, total=None):
+        base_count, turn_count = self._counts(db, row["id"])
+        if total is None:
+            total = base_count + 2 * turn_count
         if history is None:
-            history = json.loads(row["history"])
-            turns = db.execute("""SELECT action, reply FROM party_turn WHERE party_id=?
-                                  AND committed_revision IS NOT NULL ORDER BY committed_revision""",
-                               (row["id"],))
-            for turn in turns:
-                history.extend((json.loads(turn["action"]), json.loads(turn["reply"])))
+            history = self._slice(db, row["id"], start, total, base_count, turn_count)
         state = json.loads(row["state"])
         # Точка возврата — серверное дело: клиенту она нужна только флагом
         # «доступно», а копия состояния в каждом ответе — это удвоенный вес
@@ -107,7 +226,8 @@ class PartyStore:
         state.pop("checkpoint", None)
         return {"id": row["id"], "revision": row["revision"], "state": state,
                 "messages": history, "draft": self._unpack_turn(self._pending(db, row)),
-                "memory": {"text": row["summary"], "folded": row["folded"]}}
+                "memory": {"text": row["summary"], "folded": row["folded"]},
+                "history_start": start, "history_total": total}
 
     def create(self, owner, party_id, state, messages, memory=None):
         memory = memory if isinstance(memory, dict) else {}
@@ -116,15 +236,53 @@ class PartyStore:
                 or folded > sum(m.get("role") in ("user", "assistant") for m in messages)):
             text, folded = "", 0
         with self._write() as db:
-            db.execute("""INSERT OR IGNORE INTO party(id,owner,state,history,updated_at,summary,folded)
+            cursor = db.execute("""INSERT OR IGNORE INTO party(id,owner,state,history,updated_at,summary,folded)
                           VALUES(?,?,?,?,?,?,?)""",
-                       (party_id, owner, _encode(state), _encode(messages), time(), text[:8000], folded))
+                       (party_id, owner, _encode(state), "[]", time(), text[:8000], folded))
+            if cursor.rowcount:
+                # Базовая история — построчно: страница и окно читают только свои строки.
+                db.executemany("""INSERT OR REPLACE INTO party_message(party_id,seq,message,chars)
+                                  VALUES(?,?,?,?)""",
+                               [(party_id, seq, _encode(message), dialogue_chars(message))
+                                for seq, message in enumerate(messages)])
             return self._snapshot(db, self._party(db, owner, party_id))
 
-    def get(self, owner, party_id):
+    def get(self, owner, party_id, *, tail=None, window=False):
+        """Снимок партии. tail — только последние N сообщений (окно) вместо всей истории.
+
+        window=True — то же окно, что видит мастер на ходе (_turn_start): его начало
+        совпадает с history_offset, и коммит попадает в быстрый путь «только пара».
+        """
         with closing(self._connect()) as db:
             db.execute("BEGIN")
-            return self._snapshot(db, self._party(db, owner, party_id))
+            row = self._party(db, owner, party_id)
+            start = 0
+            if window:
+                start = self._turn_start(db, row)
+            elif tail is not None:
+                base_count, turn_count = self._counts(db, row["id"])
+                total = base_count + 2 * turn_count
+                start = max(0, total - max(1, tail))
+            return self._snapshot(db, row, start=start)
+
+    def history_page(self, owner, party_id, *, before=None, limit=None):
+        """Страница истории: последние limit сообщений до позиции before (не включая её).
+
+        Возвращает только запрошенный кусок: start, end, total и has_more.
+        """
+        limit = limit if type(limit) is int and limit >= 1 else 40
+        limit = min(limit, 200)
+        with closing(self._connect()) as db:
+            db.execute("BEGIN")
+            row = self._party(db, owner, party_id)
+            base_count, turn_count = self._counts(db, row["id"])
+            total = base_count + 2 * turn_count
+            end = total if before is None else max(0, min(int(before), total))
+            start = max(0, end - limit)
+            messages = (self._slice(db, row["id"], start, end, base_count, turn_count)
+                        if end > start else [])
+            return {"messages": messages, "start": start, "end": end, "total": total,
+                    "has_more": start > 0}
 
     def state_at(self, owner, party_id):
         """Ревизия и состояние без истории — база для диффа на проводе.
@@ -169,23 +327,29 @@ class PartyStore:
         with self._write() as db:
             self._party(db, owner, party_id)
             db.execute("DELETE FROM party_turn WHERE party_id=?", (party_id,))
+            db.execute("DELETE FROM party_message WHERE party_id=?", (party_id,))
             db.execute("DELETE FROM party WHERE id=? AND owner=?", (party_id, owner))
         return {"ok": True, "id": party_id}
 
     def turn(self, owner, party_id, revision, turn_id):
-        """Get the committed base and any previously generated copy of this turn."""
+        """Get the committed base and any previously generated copy of this turn.
+
+        Обычный ход получает окно истории (последние реплики от свёрнутой части),
+        а не всю историю: начало окна считается по длинам реплик в базе.
+        """
         with closing(self._connect()) as db:
             db.execute("BEGIN")
             row = self._party(db, owner, party_id)
             turn = db.execute("SELECT * FROM party_turn WHERE party_id=? AND id=?",
                               (party_id, turn_id)).fetchone()
+            start = self._turn_start(db, row)
             if turn and turn["committed_revision"] is not None:
-                return self._snapshot(db, row), self._unpack_turn(turn)
+                return self._snapshot(db, row, start=start), self._unpack_turn(turn)
             self._check_revision(row, revision)
             pending = self._pending(db, row)
             if pending and pending["id"] != turn_id:
                 raise PartyConflict("В партии уже есть незавершённый ход. Откройте её снова.")
-            return self._snapshot(db, row), self._unpack_turn(turn)
+            return self._snapshot(db, row, start=start), self._unpack_turn(turn)
 
     @staticmethod
     def _check_revision(row, expected):
@@ -201,11 +365,15 @@ class PartyStore:
                 if pending["id"] != turn_id or pending["action"] != _encode(action):
                     raise PartyConflict("В партии уже есть другой незавершённый ход.")
                 return self._unpack_turn(pending)
-            db.execute("""INSERT INTO party_turn(party_id,id,base_revision,action,reply)
-                          VALUES(?,?,?,?,?)""", (party_id, turn_id, revision, _encode(action), _encode(reply)))
+            db.execute("""INSERT INTO party_turn(party_id,id,base_revision,action,reply,
+                                                 action_chars,reply_chars)
+                          VALUES(?,?,?,?,?,?,?)""",
+                       (party_id, turn_id, revision, _encode(action), _encode(reply),
+                        dialogue_chars(action), dialogue_chars(reply)))
             return {"action": action, "reply": reply, "request_id": turn_id, "revision": revision}
 
-    def commit(self, owner, party_id, revision, turn_id, state, reply, *, base_messages=None):
+    def commit(self, owner, party_id, revision, turn_id, state, reply, *, base_messages=None,
+               history_start=None):
         with self._write() as db:
             party = self._party(db, owner, party_id)
             turn = db.execute("SELECT * FROM party_turn WHERE party_id=? AND id=?",
@@ -218,14 +386,17 @@ class PartyStore:
             next_revision = revision + 1
             db.execute("UPDATE party SET revision=?,state=?,updated_at=? WHERE id=?",
                        (next_revision, _encode(state), time(), party_id))
-            db.execute("UPDATE party_turn SET committed_revision=?,reply=? WHERE party_id=? AND id=?",
-                       (next_revision, _encode(reply), party_id, turn_id))
-            # Reuse the server snapshot read by turn(), only after checking owner,
+            db.execute("""UPDATE party_turn SET committed_revision=?,reply=?,reply_chars=?
+                          WHERE party_id=? AND id=?""",
+                       (next_revision, _encode(reply), dialogue_chars(reply), party_id, turn_id))
+            # Reuse the server window read by turn(), only after checking owner,
             # revision and draft. Duplicate commits above still read the latest DB state.
-            history = None
             if base_messages is not None:
+                start = history_start if type(history_start) is int and history_start >= 0 else 0
                 history = base_messages + [json.loads(turn["action"]), reply]
-            return self._snapshot(db, self._party(db, owner, party_id), history=history)
+                return self._snapshot(db, self._party(db, owner, party_id), history=history,
+                                      start=start, total=start + len(history))
+            return self._snapshot(db, self._party(db, owner, party_id))
 
     def discard(self, owner, party_id, revision, turn_id):
         with self._write() as db:
@@ -233,7 +404,7 @@ class PartyStore:
             self._check_revision(party, revision)
             db.execute("""DELETE FROM party_turn WHERE party_id=? AND id=? AND base_revision=?
                           AND committed_revision IS NULL""", (party_id, turn_id, revision))
-            return self._snapshot(db, party)
+            return self._window_snapshot(db, party)
 
     def note(self, owner, party_id, revision, note_id, remove):
         with self._write() as db:
@@ -253,7 +424,7 @@ class PartyStore:
                     db.execute("UPDATE party SET state=?,revision=revision+1,updated_at=? WHERE id=?",
                                (_encode(state), time(), party_id))
                     break
-            return self._snapshot(db, self._party(db, owner, party_id))
+            return self._window_snapshot(db, self._party(db, owner, party_id))
 
     def death_mode(self, owner, party_id, revision, mode):
         """Смена правила нуля хитов. Это настройка, а не событие истории.
@@ -270,7 +441,7 @@ class PartyStore:
             state["death_mode"] = mode
             db.execute("UPDATE party SET state=?,revision=revision+1,updated_at=? WHERE id=?",
                        (_encode(state), time(), party_id))
-            return self._snapshot(db, self._party(db, owner, party_id))
+            return self._window_snapshot(db, self._party(db, owner, party_id))
 
     def story_mode(self, owner, party_id, revision, mode):
         """Смена режима истории: сколько кубиков в рассказе. Как и правило смерти — настройка листа."""
@@ -286,7 +457,7 @@ class PartyStore:
                 state["pending_check"] = None
             db.execute("UPDATE party SET state=?,revision=revision+1,updated_at=? WHERE id=?",
                        (_encode(state), time(), party_id))
-            return self._snapshot(db, self._party(db, owner, party_id))
+            return self._window_snapshot(db, self._party(db, owner, party_id))
 
     def content_mode(self, owner, party_id, revision, mode, consent=False):
         """Смена режима содержания: обычный или 18+.
@@ -308,7 +479,7 @@ class PartyStore:
             state["content_consent"] = consent_record() if mode == MATURE else None
             db.execute("UPDATE party SET state=?,revision=revision+1,updated_at=? WHERE id=?",
                        (_encode(state), time(), party_id))
-            return self._snapshot(db, self._party(db, owner, party_id))
+            return self._window_snapshot(db, self._party(db, owner, party_id))
 
     def death_choice(self, owner, party_id, revision, choice):
         """Проводит выбранный после гибели исход.
@@ -357,7 +528,7 @@ class PartyStore:
                            (_encode(fresh), time(), party_id))
             else:
                 raise ValueError("Неизвестный исход.")
-            return self._snapshot(db, self._party(db, owner, party_id))
+            return self._window_snapshot(db, self._party(db, owner, party_id))
 
     def summary(self, party_id):
         with closing(self._connect()) as db:

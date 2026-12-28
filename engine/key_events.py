@@ -1,0 +1,122 @@
+# -*- coding: utf-8 -*-
+"""Постоянная память ключевых событий (Alpha 7.5.6).
+
+Окно истории сдвигается: старые реплики уходят из запроса и сворачиваются в
+резюме. Ключевые события — то, что должно пережить свёртку: они лежат в
+состоянии партии отдельными записями и подмешиваются в лист перед ходом.
+
+Запись: {id, text, turn, minute?, evidence?}. id устойчивый, text — одна строка
+до MAX_EVENT_TEXT символов. Принимается только то, что подтверждено новой
+репликой мастера (улика — цитата из неё), как факты и действия NPC.
+"""
+import hashlib
+import re
+
+from engine.rejections import EVIDENCE, OVERFLOW, SHAPE, collect
+from engine.turn_protocol import evidence_ok
+
+MAX_KEY_EVENTS = 60
+MAX_EVENT_TEXT = 200
+MAX_EVENT_EVIDENCE = 200
+MAX_UPDATES = 6
+MAX_CONTEXT_EVENTS = 8
+_SPACES = re.compile(r"\s+")
+
+
+def _text(value, limit):
+    if not isinstance(value, str):
+        return ""
+    return _SPACES.sub(" ", value).strip()[:limit]
+
+
+def event_id(text):
+    """Устойчивый id события из его текста: та же строка — тот же id."""
+    normal = _text(text, MAX_EVENT_TEXT).casefold().replace("ё", "е")
+    return "evt:" + hashlib.sha1(normal.encode("utf-8")).hexdigest()[:10]
+
+
+def normalize_event(entry):
+    """Запись памяти событий в каноническом виде или None, если это не событие."""
+    if not isinstance(entry, dict):
+        return None
+    text = _text(entry.get("text"), MAX_EVENT_TEXT)
+    if not text:
+        return None
+    ident = _text(entry.get("id"), 60).casefold() or event_id(text)
+    turn = entry.get("turn") if type(entry.get("turn")) is int and entry["turn"] >= 0 else 0
+    event = {"id": ident, "text": text, "turn": turn}
+    minute = entry.get("minute")
+    if type(minute) is int and minute >= 0:
+        event["minute"] = minute
+    evidence = _text(entry.get("evidence"), MAX_EVENT_EVIDENCE)
+    if evidence:
+        event["evidence"] = evidence
+    return event
+
+
+def merge_key_events(previous, updates, *, source, turn=0, minute=None, rejected=None):
+    """Добавить/обновить ключевые события по новой реплике.
+
+    events — append-or-update по id, поэтому повтор того же события не плодит
+    дубли: id из текста, если мастер его не прислал. Старые записи остаются,
+    пока список не переполнен; при переполнении уходят самые древние.
+    """
+    rejected = collect(rejected)
+    events = [event for event in (normalize_event(item) for item in previous or [])
+              if event]
+    by_id = {event["id"]: index for index, event in enumerate(events)}
+    rows = updates if isinstance(updates, list) else []
+    if len(rows) > MAX_UPDATES:
+        rejected.add("key_events", f"обрезано до {MAX_UPDATES} из {len(rows)}", kind=OVERFLOW)
+    for index, patch in enumerate(rows[:MAX_UPDATES]):
+        path = f"key_events[{index}]"
+        if not isinstance(patch, dict):
+            rejected.add(path, "не объект", kind=SHAPE)
+            continue
+        text = _text(patch.get("text"), MAX_EVENT_TEXT)
+        if not text:
+            rejected.add(path, "нет text", kind=SHAPE)
+            continue
+        if not evidence_ok(patch.get("evidence"), source):
+            rejected.add(path, "событие не подтверждено последней репликой", kind=EVIDENCE)
+            continue
+        ident = _text(patch.get("id"), 60).casefold() or event_id(text)
+        event = {"id": ident, "text": text, "turn": turn if type(turn) is int else 0}
+        if type(minute) is int and minute >= 0:
+            event["minute"] = minute
+        event["evidence"] = _text(patch.get("evidence"), MAX_EVENT_EVIDENCE)
+        if ident in by_id:
+            events[by_id[ident]] = event
+        else:
+            by_id[ident] = len(events)
+            events.append(event)
+    return events[-MAX_KEY_EVENTS:]
+
+
+def _words(value):
+    return set(re.findall(r"\w{4,}", str(value or "").casefold().replace("ё", "е")))
+
+
+def context(events, query, limit=MAX_CONTEXT_EVENTS):
+    """Что мастер видит перед ходом: свежие события и те, что по теме запроса."""
+    rows = [event for event in (normalize_event(item) for item in events or []) if event]
+    if not rows or limit <= 0:
+        return []
+    words = _words(query)
+
+    def relevance(item):
+        return len(words & _words(item["text"]))
+
+    newest = rows[-4:]
+    rest = rows[:-4]
+    ranked = sorted(rest, key=relevance, reverse=True)
+    chosen = list(newest)
+    for event in ranked:
+        if len(chosen) >= limit:
+            break
+        if event not in chosen:
+            chosen.append(event)
+    order = {event["id"]: index for index, event in enumerate(rows)}
+    chosen.sort(key=lambda event: order.get(event["id"], 0))
+    return [{key: event[key] for key in ("id", "text", "turn") if key in event}
+            for event in chosen[:limit]]

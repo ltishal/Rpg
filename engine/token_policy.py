@@ -27,7 +27,9 @@ SHORT = """
 В STATE_DELTA только изменения этого хода. Не переписывай прежние значения.
 Время: elapsed:{minutes,evidence} только за явно прошедшие минуты, evidence — дословная цитата.
 Для точного часа в конце действия clock_end:{evidence}. Не считай расписание или обещание прошедшим временем.
-Отношения relationships:[{name,attitude,note}]. Не меняй ресурсы из-за обсуждения или попытки.
+Отношения relationships:[{name,attitude,note,memory}]. memory дописывай к прежним записям, не стирай. Не меняй ресурсы из-за обсуждения или попытки.
+Обещания obligations:[{kind,who,what,due,status,evidence}]. kind: promise, debt, obligation; закрытие — с прежним id и status; evidence — цитата из реплики или действия.
+Память событий key_events:[{text,evidence}]. Только ключевые события; evidence — цитата из новой реплики.
 Если возникли квест, расчёт ресурсов, бой, эффект, обучение или иное изменение вне этих правил,
 сохрани полноценную сцену и верни null вместо частичной дельты. Если изменений нет, верни {}.
 """
@@ -360,3 +362,44 @@ def budget(mode, current, profile=PROFILE):
         "balanced": {"talk": 900},
     }
     return min(current, ceiling.get(profile, {}).get(mode, current))
+
+# Alpha 7.5.6: ограничение размера контекста по токенам. Оценка грубая (4 знака
+# на токен), но одинаковая на всех ходах: важно не съесть окно провайдера.
+CONTEXT_TOKEN_LIMIT = max(1000, int(os.getenv("RPG_CONTEXT_TOKENS", "14000")))
+CHARS_PER_TOKEN = 4
+
+
+def estimate_tokens(text):
+    """Оценка токенов строки: одна строка — хотя бы один токен."""
+    if not isinstance(text, str):
+        return 0
+    return max(1, (len(text) + CHARS_PER_TOKEN - 1) // CHARS_PER_TOKEN) if text else 0
+
+
+def context_tokens(messages):
+    """Сколько токенов занимают сообщения контекста (по content)."""
+    return sum(estimate_tokens(message.get("content") or "")
+               for message in messages if isinstance(message, dict))
+
+
+def fit_context(messages, limit=None):
+    """Уложить контекст в бюджет токенов: старые реплики истории уходят первыми.
+
+    Системные блоки (правила, лист, сводка) и последнее сообщение не
+    выбрасываются. Пара «действие игрока → ответ мастера» уходит целиком.
+    """
+    limit = CONTEXT_TOKEN_LIMIT if limit is None else limit
+    messages = [message for message in messages if isinstance(message, dict)]
+    total = context_tokens(messages)
+    if total <= limit:
+        return messages
+    drop = set()
+    history = [index for index, message in enumerate(messages[:-1])
+               if message.get("role") in ("user", "assistant")]
+    position = 0
+    while position < len(history) and total > limit:
+        for index in history[position:position + 2]:
+            total -= estimate_tokens(messages[index].get("content") or "")
+            drop.add(index)
+        position += 2
+    return [message for index, message in enumerate(messages) if index not in drop]

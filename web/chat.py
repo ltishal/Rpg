@@ -142,19 +142,21 @@ def api_chat():
     if sheet_diag:
         print(f"[sheet] {turn_id[:8]} mode={token_diag.get('mode')} {sheet_diag}", flush=True)
     session_id = _H()._header_token("X-Session-Id", 64)
+    history_start = party.get("history_start", 0) if party else 0
     full_dialogue = _H()._dialogue_messages(messages)
     messages = _H()._messages_with_memory(
         messages, session_id, character_setup=setup_turn,
-        party_id=party["id"] if party else None,
+        party_id=party["id"] if party else None, history_start=history_start,
     )
 
     if inline_enabled:
         messages[0]["content"] += "\nПосле обычного видимого ответа обязательно добавь блок [[STATE_DELTA]]…[[/STATE_DELTA]] согласно протоколу. Это не часть видимой карточки. Не превышай обычную длину повествования; оставь место для JSON."
     probe_summary = _H().PARTIES.summary(party["id"]) if party else _H()._summary_get(session_id)
     try:
+        folded = max(0, probe_summary["folded"] - history_start)
         _H()._prefix_probe(
             messages, party["id"] if party else (session_id or "без-сессии"),
-            folded=probe_summary["folded"], start=_H()._history_start(full_dialogue, probe_summary["folded"]),
+            folded=folded, start=_H()._history_start(full_dialogue, folded),
             mode=token_diag.get("mode"), setup=setup_turn,
         )
     except Exception as exc:                # noqa: BLE001 - зонд не должен ломать ход

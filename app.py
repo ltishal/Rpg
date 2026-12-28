@@ -37,6 +37,7 @@ from engine.content_mode import (CONSENT_REQUIRED, CONSENT_VERSION, DISCLAIMER_T
                                  content_mode_catalog, normalize_content_fields,  # noqa: F401
                                  normalize_content_mode)  # noqa: F401
 from engine import repair
+from engine.history import dialogue_message
 from engine.memory import fold as fold_memory
 from engine.rejections import Rejections
 from engine.rolls import resolve_roll, roll_dice, signed_roll  # noqa: F401
@@ -65,7 +66,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.5.5"
+APP_REVISION = "world-alpha7.5.6"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -877,19 +878,8 @@ def _summary_put(sid, text, folded):
 
 
 def _dialogue_messages(messages):
-    dialogue = []
-    for message in messages:
-        if not isinstance(message, dict) or message.get("role") not in ("user", "assistant") or not isinstance(message.get("content"), str):
-            continue
-        role, content = message["role"], message["content"]
-        if role == "assistant":
-            # Ответ из старой истории мог содержать скопированную моделью метку (7.4.26).
-            content = strip_engine_tag(content)
-        resolution = message.get("resolution")
-        if role == "assistant" and isinstance(resolution, str) and resolution:
-            content += "\n[Итог движка] " + resolution[:550]
-        dialogue.append({"role": role, "content": content})
-    return dialogue
+    """Реплики диалога для окна истории; правила разбора — engine.history."""
+    return [entry for entry in (dialogue_message(message) for message in messages) if entry]
 
 
 def _history_start(dialogue, floor=0):
@@ -1006,7 +996,13 @@ def _last_notes_remember(key, record):
             _LAST_NOTES.pop(next(iter(_LAST_NOTES)))
 
 
-def _messages_with_memory(messages, session_id, *, character_setup=False, party_id=None):
+def _messages_with_memory(messages, session_id, *, character_setup=False, party_id=None,
+                          history_start=0):
+    """Собрать запрос к мастеру. history_start — с какого места полной истории начинается окно.
+
+    Окно приходит из хранилища уже обрезанным, поэтому свёрнутая часть (folded) и
+    индексы заметок пересчитываются в координаты окна.
+    """
     summary = PARTIES.summary(party_id) if party_id else _summary_get(session_id)
     dialogue = _dialogue_messages(messages)
     parts = [message["content"] for message in messages
@@ -1042,7 +1038,7 @@ def _messages_with_memory(messages, session_id, *, character_setup=False, party_
     if memory:
         system = system + [{"role": "system", "content": memory}]
     # Даже для старого сохранения без резюме ближайшая проверка остаётся целиком.
-    floor = max(0, min(summary["folded"], len(dialogue) - 3))
+    floor = max(0, min(summary["folded"] - history_start, len(dialogue) - 3))
     tail = _recent_dialogue(dialogue, floor=floor)
     notes = _state_note_messages(state_notes)
     key = party_id or session_id
@@ -1053,7 +1049,8 @@ def _messages_with_memory(messages, session_id, *, character_setup=False, party_
         # Заметки всех прошлых ходов, чьи действия ещё в окне: запрос хода остаётся
         # продолжением прошлого, пока начало (системный блок, правила, окно) не изменилось.
         entries = []
-        if previous and previous["head"] == head and previous["start"] == start:
+        if (previous and previous["head"] == head and previous["start"] == start
+                and previous.get("history_start", 0) == history_start):
             entries = [entry for entry in previous["entries"]
                        if entry["index"] >= start and entry["index"] < len(dialogue) - 1
                        and dialogue[entry["index"]]["content"] == entry["action"]]
@@ -1066,7 +1063,8 @@ def _messages_with_memory(messages, session_id, *, character_setup=False, party_
             tail = rebuilt
         entries.append({"index": len(dialogue) - 1, "action": dialogue[-1]["content"],
                         "notes": [dict(message) for message in notes]})
-        _last_notes_remember(key, {"head": head, "start": start, "entries": entries})
+        _last_notes_remember(key, {"head": head, "start": start, "entries": entries,
+                                   "history_start": history_start})
     return system + _with_state_note(tail, state_notes)
 
 
@@ -1077,9 +1075,9 @@ def _store_summary(party_id, session_id, text, folded):
         _summary_put(session_id, text, folded)
 
 
-def _refresh_summary(dialogue, session_id, turn_id, party_id=None):
+def _refresh_summary(dialogue, session_id, turn_id, party_id=None, history_start=0):
     summary = PARTIES.summary(party_id) if party_id else _summary_get(session_id)
-    folded = summary["folded"]
+    folded = max(0, summary["folded"] - history_start)
     # Сворачиваем ровно то, что ушло из окна истории: тогда свёртка не тянет
     # начало окна за собой каждый ход и не ломает кеш префикса.
     target = min(_history_start(dialogue, folded), folded + SUMMARY_MAX_BATCH_MESSAGES)
@@ -1091,13 +1089,13 @@ def _refresh_summary(dialogue, session_id, turn_id, party_id=None):
         return
 
     if SUMMARY_MODE == "off":
-        _store_summary(party_id, session_id, summary["text"], target)
+        _store_summary(party_id, session_id, summary["text"], history_start + target)
         return
     if SUMMARY_MODE != "llm":
         # Движок сводит память сам: те же реплики, ноль запросов к модели.
         text = fold_memory(summary["text"], recent, max_chars=SUMMARY_MAX_CHARS)
         if text:
-            _store_summary(party_id, session_id, text, target)
+            _store_summary(party_id, session_id, text, history_start + target)
         return
 
     previous = summary["text"]
@@ -1120,31 +1118,33 @@ def _refresh_summary(dialogue, session_id, turn_id, party_id=None):
         choice = resp.choices[0]
         summary_text = (choice.message.content or "").strip()
         if summary_text and getattr(choice, "finish_reason", None) != "length":
-            _store_summary(party_id, session_id, summary_text, target)
+            _store_summary(party_id, session_id, summary_text, history_start + target)
     except Exception as exc:
         app.logger.warning("Не удалось обновить резюме: %s", type(exc).__name__)
 
 
-def _run_summary_job(dialogue, session_id, turn_id, party_id=None):
+def _run_summary_job(dialogue, session_id, turn_id, party_id=None, history_start=0):
     try:
         with app.app_context():
-            _refresh_summary(dialogue, session_id, turn_id, party_id)
+            _refresh_summary(dialogue, session_id, turn_id, party_id, history_start)
     finally:
         _SUMMARY_JOB.release()
 
 
-def _schedule_summary(messages, session_id, turn_id, party_id=None):
+def _schedule_summary(messages, session_id, turn_id, party_id=None, history_start=0):
     if not session_id and not party_id:
         return
     dialogue = _dialogue_messages(messages)
     summary = PARTIES.summary(party_id) if party_id else _summary_get(session_id)
-    if _history_start(dialogue, summary["folded"]) - summary["folded"] < SUMMARY_BATCH_MESSAGES:
+    folded = max(0, summary["folded"] - history_start)
+    if _history_start(dialogue, folded) - folded < SUMMARY_BATCH_MESSAGES:
         return
     # No backlog: busy chat traffic can delay a refresh until a following turn.
     if not _SUMMARY_JOB.acquire(blocking=False):
         return
     try:
-        _SUMMARY_EXECUTOR.submit(_run_summary_job, dialogue, session_id, turn_id, party_id)
+        _SUMMARY_EXECUTOR.submit(_run_summary_job, dialogue, session_id, turn_id, party_id,
+                                 history_start)
     except RuntimeError:
         _SUMMARY_JOB.release()
 
@@ -1218,7 +1218,7 @@ def _fetch_state_delta(turn_id, state_messages, is_setup):
 
 
 def extract_state(messages, current_state, turn_id=None, result=None, *, inline_delta=None,
-                  rejected=None, reject_reason=None, mode=None, party_id=None):
+                  rejected=None, reject_reason=None, mode=None, party_id=None, history_start=0):
     """Apply one turn, recording both halves of what was refused.
 
     Two kinds of refusal meet here and share one journal field. The protocol layer refuses
@@ -1248,7 +1248,8 @@ def extract_state(messages, current_state, turn_id=None, result=None, *, inline_
 
     inline_snapshot = deepcopy(inline_delta) if isinstance(inline_delta, dict) else inline_delta
     updated = apply_state(messages, current_state, turn_id, result, inline_delta=inline_delta,
-                          fetch_delta=_capturing_fetch, rejected=refusals)
+                          fetch_delta=_capturing_fetch, rejected=refusals,
+                          history_start=history_start)
     repaired = _repair_refused(updated, messages, refusals, turn_id)
     _journal_turn(messages, current_state, updated, turn_id,
                   inline_snapshot if inline_delta is not None else captured.get("delta"),
@@ -1395,7 +1396,29 @@ def _revision(data):
     return revision
 
 
+def _tail_window(snapshot):
+    """Alpha 7.5.6: ?tail=N — снимок несёт только последние N сообщений окна истории."""
+    raw = request.args.get("tail")
+    if raw is None or raw == "" or not isinstance(snapshot, dict):
+        return snapshot
+    messages, total = snapshot.get("messages"), snapshot.get("history_total")
+    start = snapshot.get("history_start", 0)
+    if not isinstance(messages, list) or type(total) is not int or type(start) is not int:
+        return snapshot
+    try:
+        tail = int(raw)
+    except (TypeError, ValueError):
+        return snapshot
+    if tail < 1:
+        return snapshot
+    new_start = max(start, total - tail)
+    if new_start <= start:
+        return snapshot
+    return {**snapshot, "messages": messages[new_start - start:], "history_start": new_start}
+
+
 def _snapshot_response(snapshot):
+    snapshot = _tail_window(snapshot)
     if isinstance(snapshot, dict) and isinstance(snapshot.get("draft"), dict):
         draft = snapshot["draft"]
         snapshot = {**snapshot, "draft": {**draft, "reply": {k: v for k, v in draft["reply"].items()
@@ -1441,8 +1464,13 @@ def _commit_party_turn(data):
         inline_state_enabled=INLINE_STATE_ENABLED and not ENGINE_BRIEF, extract_state=extract_state,
         schedule_summary=_schedule_summary, logger=app.logger,
     )
-    return _snapshot_response(_turn_payload(saved, revision, data.get("history_count"),
-                                            base_state=base_state, state_base=data.get("state_base")))
+    count = data.get("history_count")
+    if count is None:
+        # Клиент без history_count ждёт полный снимок; обычный ход получает только окно.
+        saved = PARTIES.get(owner, party_id)
+    return _snapshot_response(_turn_payload(saved, revision, count,
+                                            base_state=base_state, state_base=data.get("state_base"),
+                                            offset=data.get("history_offset")))
 
 
 def _json_text(value):
@@ -1460,12 +1488,19 @@ def _state_patch(before, after):
     return patch, removed
 
 
-def _turn_payload(saved, revision, count, *, base_state=None, state_base=None):
-    """Only the wire format varies. All persisted and model data stays authoritative."""
+def _turn_payload(saved, revision, count, *, base_state=None, state_base=None, offset=None):
+    """Only the wire format varies. All persisted and model data stays authoritative.
+
+    history_count — сколько сообщений держит клиент, offset — с какого места полной истории
+    начинается его окно. Ответ несёт только добавленную пару, а не всё окно.
+    """
     history = saved.get("messages")
+    start = saved.get("history_start", 0)
+    total = saved.get("history_total", len(history) if isinstance(history, list) else None)
     if (type(count) is int and count >= 0 and isinstance(history, list)
-            and saved.get("revision") == revision + 1 and len(history) == count + 2
-            and not saved.get("draft")):
+            and saved.get("revision") == revision + 1 and total == count + 2
+            and len(history) == total - start and not saved.get("draft")
+            and (offset is None or offset == start)):
         result = {k: v for k, v in saved.items() if k != "messages"}
         result.update(history_base=revision, history_count=count, appended=history[-2:])
         # Клиент подтвердил, что держит состояние базовой ревизии — отдаём только разницу.

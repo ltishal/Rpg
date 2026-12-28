@@ -48,7 +48,7 @@ from engine.equipment import ammo_kind, consume_ammo, equipment_spec
 from engine.quests import active_quest_items, apply_quest_events, merge_quests, reconcile_quest_transfers
 from engine.rejections import EVIDENCE, collect
 from engine.rewards import level_for_xp, settle_rewards, xp_threshold_for_level
-from engine import damage_log
+from engine import damage_log, key_events, obligations, relations
 from engine.turn_protocol import (KNOWN_FIELDS, SERVER_OWNED, evidence_ok,
                                   grounded_event, validate_delta)
 from engine.world import (
@@ -81,6 +81,9 @@ STATE_EXTRACT_PROMPT = """
 Квесты без формальных условий обновляй прежним способом. Передавай тот же id квеста и этапа, сохраняй исходные названия и награду. Закрывай квест после выполнения всех оговорённых этапов, включая сдачу.
 Временные поля по сцене: conditions, position, cover, weapon_in_hand, restrained, dc_modifier, dc_modifier_reasons. Отрази уже совершённое перемещение даже перед запросом броска. При смене сцены обнови cover: "нет", если герой покинул прежнее укрытие без нового. При пустых руках верни weapon_in_hand: "". Если условия прошли, верни пустой список; при отсутствии помех — 0 и []. Связи {name,attitude,note}; faction_clocks {name,progress,max,goal}. При обучении или событии в мире обновляй skills и abilities даже после создания героя.
 Повышение передавай отдельным полем level_upgrade только когда игрок явно выбрал улучшения и мастер подтвердил их в последнем ответе строкой «Повышение до уровня N:». Формат: {"level_upgrade":{"level":2,"stat":"str","ability":{"name":"Рывок","description":"...","uses_max":1,"uses_left":1,"recharge":"short_rest"},"skills":[{"name":"Атлетика","bonus":4,"source":"Воин"}]}}. Используй next_upgrade_level из листа. Для улучшения существующего умения передай его точное имя и новый максимум, сервер сохранит число потраченных зарядов. skills включай, если выбран или улучшен навык. Не дублируй бонусы повышения в других полях JSON. level_history записывает сервер.
+Память событий. key_events: [{id,text,evidence}] — только ключевые события, которые должны пережить свёртку истории: гибель или спасение персонажа, заключённая сделка, открытая тайна, крупная утрата или находка. text — одна строка до 200 символов, evidence — дословная цитата из новой реплики. Не повторяй уже записанные события.
+Обещания и долги. obligations: [{id,kind,who,what,due,status,evidence}] — обещания, долги и обязательства персонажей. kind: promise (обещание), debt (долг), obligation (обязательство); who — кому или кто должен; what — суть; due — срок словами из реплики, если назван; status: open, done или failed. Новое — без id; закрытие — с прежним id и status. evidence — дословная цитата из новой реплики или действия игрока.
+Отношения. relationships: [{name,attitude,note,memory}] — отношение NPC к герою и память о том, что между ними произошло. memory — список коротких записей (до 8); новая запись дописывается к прежним, старые не стирай. Меняй только то, что изменилось в этой реплике.
 """
 
 
@@ -93,6 +96,7 @@ DEFAULT_STATE = {
     "proficiencies": [], "skills": [], "abilities": [],
     "inventory": [], "notes": [], "quests": [], "conditions": [],
     "relationships": [], "faction_clocks": [],
+    "key_events": [], "obligations": [],
     "dc_modifier": 0, "dc_modifier_reasons": [],
     "position": "стоит", "cover": "нет",
     "weapon_in_hand": "", "restrained": False,
@@ -599,6 +603,10 @@ def _model_state_for_extraction(current, action, latest, result, plan, next_upgr
     active_events = [event for event in (current.get("agenda") or [])
                      if isinstance(event, dict) and event.get("status") == "scheduled"]
     model_state["agenda"] = active_events[:12]
+    # Alpha 7.5.6: id и суть записей памяти — чтобы мастер закрывал/уточнял их, а не плодил дубли.
+    model_state["key_events"] = key_events.context(current.get("key_events"), action + " " + latest)
+    model_state["obligations"] = obligations.context(current.get("obligations"), action + " " + latest)
+    model_state["relationships"] = relations.context(current.get("relationships"), action + " " + latest)
     model_state["recent_event_outcomes"] = _recent_event_outcomes(current)
     if plan:
         model_state["wait_plan"] = plan
@@ -891,7 +899,7 @@ def _apply_trade(current, new_state, campaign_scene, entities, latest, action, n
 def _merge_array_fields(current, new_state, merged):
     """Слияние списковых полей: модель не должна стирать записи, которых не прислала."""
     # Preserve arrays when the model accidentally returns empty/missing arrays.
-    for f in ("inventory", "notes", "conditions", "relationships", "faction_clocks",
+    for f in ("inventory", "notes", "conditions", "faction_clocks",
               "dc_modifier_reasons", "proficiencies", "skills", "abilities"):
         if f not in new_state:
             continue
@@ -924,6 +932,10 @@ def _merge_array_fields(current, new_state, merged):
                     updated_items.append(item)
                 new_items = updated_items
             merged[f] = list(new_items) + [item for item in old if ident(item) not in seen]
+    # Alpha 7.5.6: отношения несут память NPC — дописываем её к прежней записи, а не заменяем запись.
+    if isinstance(new_state.get("relationships"), list) and new_state["relationships"]:
+        merged["relationships"] = relations.merge_relationships(current.get("relationships"),
+                                                                new_state["relationships"])
 
 
 def _apply_hp_and_death(current, merged, new_state, result, rest, history, latest, new_character):
@@ -1012,6 +1024,7 @@ def _normalize_merged(current, merged):
         if not isinstance(merged.get(f), str): merged[f] = current.get(f, DEFAULT_STATE[f])
     if not isinstance(merged.get("restrained"), bool): merged["restrained"] = bool(current.get("restrained", False))
     for f in ("inventory", "notes", "quests", "conditions", "relationships", "faction_clocks",
+              "key_events", "obligations",
               "dc_modifier_reasons", "proficiencies", "skills", "abilities", "level_history", "xp_event_ids"):
         if not isinstance(merged.get(f), list): merged[f] = current.get(f, [])
     for item in merged.get('inventory',[]):
@@ -1440,7 +1453,7 @@ def _merge_proposed_state(current, new_state, next_check, letter_rejected, rejec
 
 
 def apply_state(messages, current_state, turn_id=None, result=None, *, inline_delta=None, fetch_delta,
-                rejected=None):
+                rejected=None, history_start=0):
     current = dict(DEFAULT_STATE)
     if isinstance(current_state, dict):
         current.update(deepcopy(current_state))
@@ -1454,7 +1467,8 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
     current["story_mode"] = normalize_story_mode(current.get("story_mode"))
     current.update(normalize_content_fields(current))
     next_upgrade_level = _next_upgrade_level(current)
-    last_index = len(messages) - 1
+    # Номер события считается от начала полной истории: окно приходит с смещением.
+    last_index = history_start + len(messages) - 1
     last_reply = messages[-1] if messages and messages[-1].get("role") == "assistant" else None
     last_event_id = message_event_id(last_reply, last_index) if last_reply else None
     if last_event_id and current.get("last_state_event_id") == last_event_id:
@@ -1494,6 +1508,10 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
     previous_minute = campaign_minute(current)
     reward_outcomes = new_state.pop("reward_outcomes", None)
     quest_events = new_state.pop("quest_events", None)
+    # Alpha 7.5.6: память событий, обещания/долги и отношения — отдельными записями состояния,
+    # а не общим слиянием списков: у них своя проверка улик и своё правило «не стирать старое».
+    key_event_updates = new_state.pop("key_events", None)
+    obligation_updates = new_state.pop("obligations", None)
     quest_inventory = deepcopy(current["inventory"]) if isinstance(current.get("inventory"), list) else []
     achievements = new_state.pop("achievement_events", None)
     campaign_scene = merge_scene(current.get("scene"), new_state.pop("scene", None))
@@ -1565,6 +1583,13 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
     letter_rejected = bool(letter_log)
     merged, dropped, old_quests, reward_outcomes = _merge_proposed_state(
         current, new_state, next_check, letter_rejected, rejected, reward_outcomes)
+    if not new_character:
+        merged["key_events"] = key_events.merge_key_events(
+            current.get("key_events"), key_event_updates, source=latest,
+            turn=last_index // 2, minute=minute, rejected=rejected)
+        merged["obligations"] = obligations.merge_obligations(
+            current.get("obligations"), obligation_updates, source=latest + "\n" + action,
+            minute=minute, rejected=rejected)
     if not new_character and isinstance(merged.get("inventory"), list):
         for name in narrated_receipts(merged["inventory"], entities, latest,
                                       (campaign_scene or {}).get("location")):
