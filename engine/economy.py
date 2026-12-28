@@ -57,7 +57,14 @@ def wallet(state):
 
 
 def wallet_text(state):
-    return " · ".join(f"{amount} {COINS[coin][0]}" for coin, amount in wallet(state).items())
+    """Кошелёк игроку: все три номинала, включая нули, всегда в порядке зм · см · мм.
+
+    Мелочь не сворачивается в золото: курс 1 зм = 10 см = 100 мм существует только для
+    обмена (engine.economy.apply_exchange), а в кошельке монеты лежат раздельно. Раньше
+    строка печаталась порядком словаря, и серебро с медью «терялись» в чужом порядке.
+    """
+    purse = wallet(state)
+    return " · ".join(f"{purse[coin]} {COINS[coin][0]}" for coin in ("gold", "silver", "copper"))
 
 
 def amount(value):
