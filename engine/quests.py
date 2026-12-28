@@ -421,14 +421,16 @@ def _record_delivery_proof(state, quest, stage, action, clause, previous_clause,
         _clear_pending_document(state, sender_id, name, managed)
 
 
-def apply_quest_events(state, previous_inventory, proposals, action, reply, result, npc_outcome, *,
-                       previous_location=None, previous_quests=None):
-    """Apply confirmed events in order and commit their item effects with quest progress."""
-    proposals = [{k: v for k, v in event.items() if k not in {"_from_story", "_action", "_actor", "_new_recipient"}}
-                 for event in proposals[:16] if isinstance(event, dict)] if isinstance(proposals, list) else []
-    quests = {quest["id"]: quest for quest in state["quests"] if quest.get("event_driven") and quest.get("id")}
-    if not quests:
+def _clean_proposals(proposals):
+    """События модели без служебных ключей; не больше 16 на ход."""
+    if not isinstance(proposals, list):
         return []
+    return [{k: v for k, v in event.items() if k not in {"_from_story", "_action", "_actor", "_new_recipient"}}
+            for event in proposals[:16] if isinstance(event, dict)]
+
+
+def _event_context(state, previous_inventory, previous_quests, previous_location, reply, quests):
+    """Всё, что один раз считается на ход: где мы, что в руках, что в игре и что сказано."""
     previous_ids = {quest.get("id") for quest in previous_quests or [] if isinstance(quest, dict)}
     managed = active_quest_items(state["quests"])
     inventory = state.get("inventory")
@@ -447,8 +449,17 @@ def apply_quest_events(state, previous_inventory, proposals, action, reply, resu
     clauses = [match.group().strip() for match in spans]
     offered = [quest for quest in quests.values()
                if quest["status"] == "offered" and quest["id"] in previous_ids]
+    return {"previous_ids": previous_ids, "managed": managed, "inventory": inventory,
+            "scene_location": scene_location, "locations": locations, "owned": owned,
+            "spans": spans, "clauses": clauses, "offered": offered}
+
+
+def _accept_proposals(state, quests, context, proposals, action):
+    """Согласие на предложенный квест по подтверждённой реплике мастера."""
+    clauses = context["clauses"]
+    locations = context["locations"]
+    offered = context["offered"]
     refused = bool(UNCONFIRMED.search(action))
-    claimed_offer = set()
     for quest in offered:
         condition = quest["stages"][0]["condition"]
         others = [other for other in quests.values() if quest_name(other) != quest_name(quest)]
@@ -463,173 +474,224 @@ def apply_quest_events(state, previous_inventory, proposals, action, reply, resu
                     and (_mentioned(quest["name"], clause) or _mentioned(quest["name"], action)
                          or len(offered) == 1)):
                 proposals.insert(0, {"quest_id": quest["id"], "event": "accept", "evidence": clause})
-                claimed_offer.add(quest["id"])
                 break
-    before = {quest["id"]: (quest["status"], quest.get("current_stage", 0)) for quest in quests.values()}
+
+
+def _attempted_ids(quests, context, proposals, action, reply):
+    """Квесты, по которым в этом ходу заявлен переход: по ним и спрашиваем «без изменений»."""
+    clauses = context["clauses"]
+    offered = context["offered"]
+    claimed = {quest["id"] for quest in quests.values()
+               if _mentioned(quest["name"], action) and QUEST_COMPLETION.search(reply)}
     attempted = {event["quest_id"] for event in proposals if isinstance(event.get("quest_id"), str)}
     attempted.update(quest["id"] for quest in offered
                      if _mentioned(quest["name"], action)
                      and (ACCEPT_INTENT.search(action)
                           or any(ACCEPT_CONFIRMATION.search(clause) for clause in clauses)))
-    claimed = {quest["id"] for quest in quests.values()
-               if _mentioned(quest["name"], action) and QUEST_COMPLETION.search(reply)}
     attempted.update(claimed)
-    transfer_attempts = {}
+    return attempted, claimed
+
+
+def _story_events(state, quests, context, action, reply, attempted, transfer_attempts):
+    """Подтверждённые репликой мастера события; каждая цитата двигает только один этап."""
+    clauses = context["clauses"]
+    spans = context["spans"]
+    previous_ids = context["previous_ids"]
+    locations = context["locations"]
+    managed = context["managed"]
+    inventory = context["inventory"]
+    owned = context["owned"]
+    scene_location = context["scene_location"]
     story_proposal = {"_from_story": True, "_action": action}
+    # Each quote may advance only one unambiguous pending stage.
+    for index, clause in enumerate(clauses):
+        previous_clause = clauses[index - 1] if index else ""
+        matches = []
+        for quest in quests.values():
+            if quest["id"] not in previous_ids or quest["status"] not in {"active", "offered"}:
+                continue
+            stage = next((row for row in quest["stages"] if not row["done"]), None)
+            if not stage:
+                continue
+            condition = stage["condition"]
+            _record_delivery_proof(state, quest, stage, action, clause, previous_clause,
+                                   locations, managed, inventory, owned)
+            if not _story_matches(condition, stage["text"], action, clause, state.get("name"), managed):
+                continue
+            attempted.add(quest["id"])
+            event_type = condition["event"]
+            actor, evidence = (clause, clause)
+            if event_type in TRANSFER_EVENTS:
+                transfer_attempts[quest["id"]] = stage["id"]
+                actor, evidence = _transfer_actor(reply, spans, index, event_type)
+            if (index and event_type == "deliver_item"
+                    and not _item_mentioned(condition["item"], clause, managed)
+                    and _item_mentioned(condition["item"], previous_clause, managed)
+                    and re.match(r"^[«*]*\s*(?:ты\s+)?(?:" + HERO_GIVES + r")\s+(?:е[её]|его)\b", clause, re.I)):
+                evidence = reply[spans[index - 1].start():spans[index].end()].strip()
+            participant = _participant(state, condition, story_proposal, actor, locations, stage["text"])
+            if (index and event_type == "receive_item" and participant
+                    and not _item_mentioned(condition["item"], evidence, managed)
+                    and _item_mentioned(condition["item"], previous_clause, managed)
+                    and re.search(r"\b(?:его|е[её])\b", clause, re.I)
+                    and _participant(state, condition, story_proposal, previous_clause,
+                                     locations, stage["text"]) == participant
+                    and "\n" not in reply[spans[index - 1].end():spans[index].start()]):
+                evidence = reply[spans[index - 1].start():spans[index].end()].strip()
+            recipient = None if participant else _new_delivery_recipient(
+                state, condition, action, clause, actor, evidence, scene_location, locations,
+            )
+            if participant or recipient:
+                matches.append((quest, stage, recipient, evidence, actor))
+        if len(matches) == 1:
+            quest, stage, recipient, evidence, actor = matches[0]
+            yield {"quest_id": quest["id"], "stage_id": stage["id"], "event": stage["condition"]["event"],
+                   "evidence": evidence, "item": stage["condition"].get("item"), "_from_story": True,
+                   "_actor": actor, "_new_recipient": recipient}
 
-    def story_events():
-        # Each quote may advance only one unambiguous pending stage.
-        for index, clause in enumerate(clauses):
-            previous_clause = clauses[index - 1] if index else ""
-            matches = []
-            for quest in quests.values():
-                if quest["id"] not in previous_ids or quest["status"] not in {"active", "offered"}:
-                    continue
-                stage = next((row for row in quest["stages"] if not row["done"]), None)
-                if not stage:
-                    continue
-                condition = stage["condition"]
-                _record_delivery_proof(state, quest, stage, action, clause, previous_clause,
-                                       locations, managed, inventory, owned)
-                if not _story_matches(condition, stage["text"], action, clause, state.get("name"), managed):
-                    continue
-                attempted.add(quest["id"])
-                event_type = condition["event"]
-                actor, evidence = (clause, clause)
-                if event_type in TRANSFER_EVENTS:
-                    transfer_attempts[quest["id"]] = stage["id"]
-                    actor, evidence = _transfer_actor(reply, spans, index, event_type)
-                if (index and event_type == "deliver_item"
-                        and not _item_mentioned(condition["item"], clause, managed)
-                        and _item_mentioned(condition["item"], previous_clause, managed)
-                        and re.match(r"^[«*]*\s*(?:ты\s+)?(?:" + HERO_GIVES + r")\s+(?:е[её]|его)\b", clause, re.I)):
-                    evidence = reply[spans[index - 1].start():spans[index].end()].strip()
-                participant = _participant(state, condition, story_proposal, actor, locations, stage["text"])
-                if (index and event_type == "receive_item" and participant
-                        and not _item_mentioned(condition["item"], evidence, managed)
-                        and _item_mentioned(condition["item"], previous_clause, managed)
-                        and re.search(r"\b(?:его|е[её])\b", clause, re.I)
-                        and _participant(state, condition, story_proposal, previous_clause,
-                                         locations, stage["text"]) == participant
-                        and "\n" not in reply[spans[index - 1].end():spans[index].start()]):
-                    evidence = reply[spans[index - 1].start():spans[index].end()].strip()
-                recipient = None if participant else _new_delivery_recipient(
-                    state, condition, action, clause, actor, evidence, scene_location, locations,
-                )
-                if participant or recipient:
-                    matches.append((quest, stage, recipient, evidence, actor))
-            if len(matches) == 1:
-                quest, stage, recipient, evidence, actor = matches[0]
-                yield {"quest_id": quest["id"], "stage_id": stage["id"], "event": stage["condition"]["event"],
-                       "evidence": evidence, "item": stage["condition"].get("item"), "_from_story": True,
-                       "_actor": actor, "_new_recipient": recipient}
 
-    for event in chain(proposals, story_events()):
-        quest = quests.get(_value(event, "quest_id"))
-        evidence = event.get("evidence")
-        if not quest or not grounded_event(evidence, reply) or len(evidence) > 600 or UNCONFIRMED.search(evidence):
-            continue
-        event_type = _value(event, "event")
-        if event_type == "accept" and quest["status"] == "offered":
-            sole_offer = sum(1 for other in quests.values() if other["status"] == "offered") == 1
-            if (not UNCONFIRMED.search(action)
-                    and (_mentioned(quest["name"], action) or _mentioned(quest["name"], evidence) or sole_offer)
-                    and (ACCEPT_CONFIRMATION.search(evidence)
-                         or re.search(r"\b(?:принят\w*|соглас\w*|договорил\w*|подтвержда\w*)\b", evidence, re.I))):
-                quest["status"] = "active"
-            continue
-        if event_type == "abandon" and quest["status"] in {"offered", "active"}:
-            if (_mentioned(quest["name"], action)
-                    and re.search(r"\b(?:отказываюсь\s+от|бросаю)\b", action, re.I)
-                    and not re.search(r"\bне\s+(?:отказываюсь|бросаю)\b", action, re.I)
-                    and re.search(r"\b(?:отказ\w*|прекращ\w*)\b", evidence, re.I)):
-                quest["status"] = "failed"
-            continue
-        if quest["status"] not in {"active", "offered"}:
-            continue
-        stage = next((stage for stage in quest["stages"] if not stage["done"]), None)
-        if not stage or stage["id"] != _value(event, "stage_id"):
-            continue
-        if any(old.get("event", {}).get("evidence", "").strip() == evidence.strip()
-               for old in quest["stages"] if old["done"]):
-            continue
-        condition = stage["condition"]
-        if event_type != condition["event"]:
-            continue
-        allowed_locations = {scene_location} if event_type == "visit" else locations
-        if condition.get("location") and _quest_location(condition["location"], state, locations) not in allowed_locations:
-            continue
-        npc_id = ""
-        new_recipient = event.get("_new_recipient")
-        if event_type in NPC_EVENTS:
-            actor = event["_actor"] if event.get("_from_story") else evidence
-            if event_type in TRANSFER_EVENTS and TRANSFER_PRONOUN.match(actor):
-                matching_spans = [index for index, clause in enumerate(clauses)
-                                  if actor.strip().rstrip(".!?;") == clause]
-                if len(matching_spans) == 1:
-                    actor, _ = _transfer_actor(reply, spans, matching_spans[0], event_type)
-            npc_id = _participant(state, condition, {**event, "_action": action}, actor, locations, stage["text"])
-            if (not (npc_id or new_recipient)
-                    or not re.search(r"\b(?:" + NPC_EVENTS[event_type] + r")\b", evidence, re.I)):
-                continue
-            if (event_type == "receive_item" and re.search(r"\b" + PUT_ITEM + r"\b", evidence, re.I)
-                    and not re.search(r"\b" + IN_HAND + r"\b", evidence, re.I)):
-                continue
-        if event_type == "visit" and not re.search(r"\b(?:прибыва\w*|вход\w*|добира\w*|оказал\w*)\b", evidence, re.I):
-            continue
-        if event_type == "check_passed":
-            check = (result or {}).get("check") or {}
-            if ((result or {}).get("success") is not True or check.get("id") != _value(event, "check_id")
-                    or key(check.get("title")) != key(condition["check_title"])):
-                continue
-        if event_type == "defeat" and not (
-                npc_outcome and npc_outcome["id"] == condition["target_id"]
-                and npc_outcome["hp_before"] > 0 and npc_outcome["hp_after"] == 0):
-            continue
-        item_name = condition.get("item")
-        if item_name:
-            item_key = key(item_name)
-            if not _item_mentioned(item_name, evidence, managed) or key(event.get("item")) != item_key:
-                continue
-            items = [row for row in inventory if isinstance(row, dict) and key(row.get("name")) == item_key]
-            if event_type == "receive_item":
-                _record_quest_receipt(inventory, owned, item_name)
-                if any(next_stage["condition"]["event"] == "present_item"
-                       and key(next_stage["condition"].get("item")) == item_key
-                       for next_stage in quest["stages"] if not next_stage["done"]):
-                    _clear_pending_document(state, npc_id, item_name, managed)
-            elif not owned.get(item_key):
-                continue
-            elif event_type == "deliver_item":
-                owned[item_key] -= 1
-                for row in items[:1]:
-                    quantity = row.get("quantity", 1)
-                    quantity = quantity if type(quantity) is int and quantity > 0 else 1
-                    if owned[item_key]:
-                        inventory[inventory.index(row)] = {**row, "quantity": min(quantity, owned[item_key])}
-                    else:
-                        inventory.remove(row)
-        if new_recipient:
-            npc_id = uuid4().hex
-            state.setdefault("world_entities", []).append({**new_recipient, "id": npc_id})
-        if npc_id:
-            condition["npc_id"] = npc_id
-        if quest["status"] == "offered":
+def _commit_event(state, quests, context, event, action, reply, result, npc_outcome):
+    """Один подтверждённый факт: проверки, предметы, сдвиг этапа."""
+    clauses = context["clauses"]
+    spans = context["spans"]
+    locations = context["locations"]
+    managed = context["managed"]
+    inventory = context["inventory"]
+    owned = context["owned"]
+    scene_location = context["scene_location"]
+    quest = quests.get(_value(event, "quest_id"))
+    evidence = event.get("evidence")
+    if not quest or not grounded_event(evidence, reply) or len(evidence) > 600 or UNCONFIRMED.search(evidence):
+        return
+    event_type = _value(event, "event")
+    if event_type == "accept" and quest["status"] == "offered":
+        sole_offer = sum(1 for other in quests.values() if other["status"] == "offered") == 1
+        if (not UNCONFIRMED.search(action)
+                and (_mentioned(quest["name"], action) or _mentioned(quest["name"], evidence) or sole_offer)
+                and (ACCEPT_CONFIRMATION.search(evidence)
+                     or re.search(r"\b(?:принят\w*|соглас\w*|договорил\w*|подтвержда\w*)\b", evidence, re.I))):
             quest["status"] = "active"
-        stage["done"] = True
-        stage["event"] = {"type": event_type, "evidence": evidence.strip(),
-                          **({"npc_id": npc_id} if npc_id else {})}
-        quest["current_stage"] = sum(stage["done"] for stage in quest["stages"])
-        if not quest_steps_open(quest):
-            quest["status"] = "completed"
-    return [f"Квест «{quest['name']}» без изменений: не подтверждён переход или текущий этап."
-            + (f" Текущий этап: {pending['text'].rstrip('.')}." if (
-                pending := next((stage for stage in quest["stages"] if not stage["done"]), None)) else "")
-            for quest in quests.values() if quest["id"] in attempted
-            and (quest["id"] in claimed or before[quest["id"]] == (quest["status"], quest.get("current_stage", 0))
-                 or any(not stage["done"] and stage["id"] == transfer_attempts.get(quest["id"])
-                        for stage in quest["stages"]))
-            and quest["status"] in {"offered", "active"}]
+        return
+    if event_type == "abandon" and quest["status"] in {"offered", "active"}:
+        if (_mentioned(quest["name"], action)
+                and re.search(r"\b(?:отказываюсь\s+от|бросаю)\b", action, re.I)
+                and not re.search(r"\bне\s+(?:отказываюсь|бросаю)\b", action, re.I)
+                and re.search(r"\b(?:отказ\w*|прекращ\w*)\b", evidence, re.I)):
+            quest["status"] = "failed"
+        return
+    if quest["status"] not in {"active", "offered"}:
+        return
+    stage = next((stage for stage in quest["stages"] if not stage["done"]), None)
+    if not stage or stage["id"] != _value(event, "stage_id"):
+        return
+    if any(old.get("event", {}).get("evidence", "").strip() == evidence.strip()
+           for old in quest["stages"] if old["done"]):
+        return
+    condition = stage["condition"]
+    if event_type != condition["event"]:
+        return
+    allowed_locations = {scene_location} if event_type == "visit" else locations
+    if condition.get("location") and _quest_location(condition["location"], state, locations) not in allowed_locations:
+        return
+    npc_id = ""
+    new_recipient = event.get("_new_recipient")
+    if event_type in NPC_EVENTS:
+        actor = event["_actor"] if event.get("_from_story") else evidence
+        if event_type in TRANSFER_EVENTS and TRANSFER_PRONOUN.match(actor):
+            matching_spans = [index for index, clause in enumerate(clauses)
+                              if actor.strip().rstrip(".!?;") == clause]
+            if len(matching_spans) == 1:
+                actor, _ = _transfer_actor(reply, spans, matching_spans[0], event_type)
+        npc_id = _participant(state, condition, {**event, "_action": action}, actor, locations, stage["text"])
+        if (not (npc_id or new_recipient)
+                or not re.search(r"\b(?:" + NPC_EVENTS[event_type] + r")\b", evidence, re.I)):
+            return
+        if (event_type == "receive_item" and re.search(r"\b" + PUT_ITEM + r"\b", evidence, re.I)
+                and not re.search(r"\b" + IN_HAND + r"\b", evidence, re.I)):
+            return
+    if event_type == "visit" and not re.search(r"\b(?:прибыва\w*|вход\w*|добира\w*|оказал\w*)\b", evidence, re.I):
+        return
+    if event_type == "check_passed":
+        check = (result or {}).get("check") or {}
+        if ((result or {}).get("success") is not True or check.get("id") != _value(event, "check_id")
+                or key(check.get("title")) != key(condition["check_title"])):
+            return
+    if event_type == "defeat" and not (
+            npc_outcome and npc_outcome["id"] == condition["target_id"]
+            and npc_outcome["hp_before"] > 0 and npc_outcome["hp_after"] == 0):
+        return
+    item_name = condition.get("item")
+    if item_name:
+        item_key = key(item_name)
+        if not _item_mentioned(item_name, evidence, managed) or key(event.get("item")) != item_key:
+            return
+        items = [row for row in inventory if isinstance(row, dict) and key(row.get("name")) == item_key]
+        if event_type == "receive_item":
+            _record_quest_receipt(inventory, owned, item_name)
+            if any(next_stage["condition"]["event"] == "present_item"
+                   and key(next_stage["condition"].get("item")) == item_key
+                   for next_stage in quest["stages"] if not next_stage["done"]):
+                _clear_pending_document(state, npc_id, item_name, managed)
+        elif not owned.get(item_key):
+            return
+        elif event_type == "deliver_item":
+            owned[item_key] -= 1
+            for row in items[:1]:
+                quantity = row.get("quantity", 1)
+                quantity = quantity if type(quantity) is int and quantity > 0 else 1
+                if owned[item_key]:
+                    inventory[inventory.index(row)] = {**row, "quantity": min(quantity, owned[item_key])}
+                else:
+                    inventory.remove(row)
+    if new_recipient:
+        npc_id = uuid4().hex
+        state.setdefault("world_entities", []).append({**new_recipient, "id": npc_id})
+    if npc_id:
+        condition["npc_id"] = npc_id
+    if quest["status"] == "offered":
+        quest["status"] = "active"
+    stage["done"] = True
+    stage["event"] = {"type": event_type, "evidence": evidence.strip(),
+                      **({"npc_id": npc_id} if npc_id else {})}
+    quest["current_stage"] = sum(stage["done"] for stage in quest["stages"])
+    if not quest_steps_open(quest):
+        quest["status"] = "completed"
+
+
+def _unconfirmed_notes(quests, attempted, claimed, transfer_attempts, before):
+    """Квесты, по которым был заявлен переход, но состояние не сдвинулось."""
+    notes = []
+    for quest in quests.values():
+        if quest["id"] not in attempted or quest["status"] not in {"offered", "active"}:
+            continue
+        if not (quest["id"] in claimed or before[quest["id"]] == (quest["status"], quest.get("current_stage", 0))
+                or any(not stage["done"] and stage["id"] == transfer_attempts.get(quest["id"])
+                       for stage in quest["stages"])):
+            continue
+        pending = next((stage for stage in quest["stages"] if not stage["done"]), None)
+        note = f"Квест «{quest['name']}» без изменений: не подтверждён переход или текущий этап."
+        if pending:
+            note += f" Текущий этап: {pending['text'].rstrip('.')}."
+        notes.append(note)
+    return notes
+
+
+def apply_quest_events(state, previous_inventory, proposals, action, reply, result, npc_outcome, *,
+                       previous_location=None, previous_quests=None):
+    """Apply confirmed events in order and commit their item effects with quest progress."""
+    quests = {quest["id"]: quest for quest in state["quests"] if quest.get("event_driven") and quest.get("id")}
+    if not quests:
+        return []
+    proposals = _clean_proposals(proposals)
+    context = _event_context(state, previous_inventory, previous_quests, previous_location, reply, quests)
+    _accept_proposals(state, quests, context, proposals, action)
+    before = {quest["id"]: (quest["status"], quest.get("current_stage", 0)) for quest in quests.values()}
+    attempted, claimed = _attempted_ids(quests, context, proposals, action, reply)
+    transfer_attempts = {}
+    story = _story_events(state, quests, context, action, reply, attempted, transfer_attempts)
+    for event in chain(proposals, story):
+        _commit_event(state, quests, context, event, action, reply, result, npc_outcome)
+    return _unconfirmed_notes(quests, attempted, claimed, transfer_attempts, before)
 
 
 def normalize_quest(q):

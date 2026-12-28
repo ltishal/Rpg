@@ -1,14 +1,14 @@
 # tests/ — индекс тестов
 
-Всё, что проверяет проект, лежит здесь: 101 файл `test_*.py`, на Alpha 7.5.2 —
-1802 теста и 601 подтест, около 27 секунд на прогон. Сеть и ключи не нужны:
+Всё, что проверяет проект, лежит здесь: 103 файла `test_*.py`, на Alpha 7.5.3 —
+1956 тестов и 601 подтест, около 32 секунд на прогон. Сеть и ключи не нужны:
 модель везде подменяется заглушкой, eval идёт с `--provider scripted`.
 
 ## Запуск
 
     python3 -m pytest -q                              # все тесты
     python3 -m unittest discover -s tests -q          # то же на unittest
-    coverage run -m pytest -q && coverage report      # с покрытием, порог 85% в .coveragerc
+    coverage run -m pytest -q && coverage report      # с покрытием, порог 90% в .coveragerc
     ruff check .                                      # линтер (только F и E9, ruff.toml)
 
 ## Правила
@@ -18,7 +18,7 @@
   * тест проверяет поведение, а не строку в исходнике: если можно посчитать
     результат вызовом функции — считаем вызовом;
   * тесты не ходят в сеть и не требуют переменных окружения;
-  * в CI (`.github/workflows/tests.yml`) идут: coverage-прогон с порогом 85%,
+  * в CI (`.github/workflows/tests.yml`) идут: coverage-прогон с порогом 90%,
     сплошной аудит инвариантов, `ruff check .` и сверка eval-отчёта.
 
 ## Файлы
@@ -26,6 +26,8 @@
 | Файл | Тестов | Что проверяет |
 |---|---:|---|
 | `test_agent_tools.py` | 13 | Страховка для самих агентов: сканер ловит известный баг, мутатор видит охрану |
+| `test_alpha753_agent_tools.py` | 90 | Агентские инструменты tools/agent/* целиком: invariants, mutate, repro, reviewer, run |
+| `test_alpha753_coverage_gaps.py` | 64 | Хвосты движка: quests (формат, слияние, apply_quest_events), state (списки, команды, умения), turns (пропуск проверки, лист персонажа) |
 | `test_alpha31_regression.py` | 15 | Regression cases found in the Alpha 3 audit, no paid model calls |
 | `test_alpha3_rules.py` | 8 | правила 3.x: сервер сам считает попадание, сопротивление, ману и кулдаун; чужую цель атаковать нельзя; профиль не принимает произвольные числа и кости |
 | `test_alpha4.py` | 8 | конструктор: пять типов чертежей за один ход, отклонённая формула не попадает в книгу рецептов, цена из живой сцены, подтверждение покупки |
@@ -127,6 +129,14 @@
   * `test_alpha751_web_views.py` — новый в 7.5.1: 60 тестов на вьюхи web/ — страницы
     (/api/health, /api/diag, /api/presence, /) и ход (/api/roll, /api/chat, /api/state);
     web/pages.py и web/chat.py — 100% покрытия.
+  * `test_alpha753_agent_tools.py` — новый в 7.5.3: 90 тестов на tools/agent/* — invariants
+    (разбор diff, края скана, CLI), mutate (замена токена, кандидаты, раннер, прогон мутанта,
+    CLI), repro (ход через apply_state, реплей фикстуры, сравнение отпечатков, CLI),
+    reviewer (обрезка, разбор JSON, dry-run, ключ и модель, HTTP-ошибка) и run (collect,
+    markdown, коды возврата, вердикт LLM);
+  * `test_alpha753_coverage_gaps.py` — новый в 7.5.3: 64 теста на хвосты quests (отказы формата,
+    слияние, отказ от поручения, apply_quest_events), state (слияние списков, команды проверки,
+    трата заряда умения) и turns (пропуск проверки, лист персонажа);
   * `test_alpha752_web_saves_parties.py` — новый в 7.5.2: 25 тестов на web/saves.py, web/parties.py и
     web/_host.py — ветки отказа, чужая версия партии, повтор запроса, отказ хранилища; весь web/ — 100%.
   * `test_alpha752_coverage_gaps.py` — новый в 7.5.2: 48 тестов на непокрытые ветки — rolls (kh/kl,

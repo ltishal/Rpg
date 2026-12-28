@@ -3,7 +3,7 @@
 # Шаги:
 #   1. зависимости (requirements.txt, pytest, pyyaml, coverage, ruff);
 #   2. тесты под coverage: coverage run -m pytest -q, затем coverage report — порог
-#      fail_under = 80 в .coveragerc, ниже порога сборка падает;
+#      fail_under = 90 в .coveragerc, ниже порога сборка падает;
 #   3. линтер: ruff check . (только F и E9, см. ruff.toml);
 #   4. eval — scripted-прогон, сверяется с eval/report-scripted.json;
 #   5. сплошной аудит инвариантов по коду движка и вьюх (engine, app.py, campaign.py, web).

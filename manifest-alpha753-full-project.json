@@ -1,12 +1,12 @@
 {
-  "archive": "alpha752-full-project.zip",
+  "archive": "alpha753-full-project.zip",
   "built": "2026-12-28",
-  "app_revision": "world-alpha7.5.2",
+  "app_revision": "world-alpha7.5.3",
   "files": [
     {
       "path": ".coveragerc",
-      "size": 975,
-      "sha256": "9afa879e7f599a95006e5e64912aa32cc3b695f3710ef87062010dd0cc79d226"
+      "size": 947,
+      "sha256": "28e981e35d19165b0de570739284204bb74c7e7a848a1c18ad5bafa22f54f1e2"
     },
     {
       "path": ".github/workflows/agent-review.yml",
@@ -16,7 +16,7 @@
     {
       "path": ".github/workflows/tests.yml",
       "size": 2791,
-      "sha256": "44cf290d59c38de44a87093d4536baed615f72855319ea7ef1e5c558763f9bde"
+      "sha256": "faa1d8f7f262b6e773e248ec42aae2a514f9e6a627f18c1076a2f0dd1be366c6"
     },
     {
       "path": ".gitignore",
@@ -30,13 +30,13 @@
     },
     {
       "path": "README.txt",
-      "size": 395603,
-      "sha256": "e4e641fbf430694880aa6abfcd4d6d50a1993076d039539913190cb8a130d1ee"
+      "size": 403909,
+      "sha256": "cb961e3baf06f885bf6528972fa304673566b6aa743b51c888566bc62a36b7d0"
     },
     {
       "path": "app.py",
       "size": 84186,
-      "sha256": "4d94dae72489b7a0ccdd0497ae45961c3518937705a930e507faf15bf9352a83"
+      "sha256": "ef2324f961576535216eaed7353cb2cc5ff46bb83a5a7941625d5056ef6a6d94"
     },
     {
       "path": "campaign.py",
@@ -155,8 +155,8 @@
     },
     {
       "path": "engine/quests.py",
-      "size": 46839,
-      "sha256": "bda7a0f550f5af53fd7c2cb480d3e93a6901723a974801de2ff1707a0cf90208"
+      "size": 49279,
+      "sha256": "d59b64394007f4db5e5f352112eec80933635cb45e4afbf4f299b1624a069ca1"
     },
     {
       "path": "engine/rejections.py",
@@ -310,8 +310,8 @@
     },
     {
       "path": "tests/README.md",
-      "size": 18557,
-      "sha256": "26701d81edff5685a366dc1bba640bf458eae0f38b40c8bb1db77c74355b1820"
+      "size": 19928,
+      "sha256": "982c9b0e5515ac8b18b75a1ea7356cf9fc664ac4466879ebf607c3edffe1d587"
     },
     {
       "path": "tests/test_agent_tools.py",
@@ -565,8 +565,8 @@
     },
     {
       "path": "tests/test_alpha646_observability.py",
-      "size": 17660,
-      "sha256": "0ce04e48d21130e3473add63edf20603a2ff35ceeab3f560dd72253977042a14"
+      "size": 17684,
+      "sha256": "ede59a4d70a684b701e89207d2c9a13b18a32b8878cd4efce35b1a178d970c1f"
     },
     {
       "path": "tests/test_alpha647_gunicorn_timeout.py",
@@ -726,7 +726,7 @@
     {
       "path": "tests/test_alpha7435_repo_hygiene.py",
       "size": 3428,
-      "sha256": "fcaa1ea8ef9dc99795321031a9422c778a9b4b8039a5be5b7912d1dc75f6a892"
+      "sha256": "097ae7b9eb7e20bd04f3c9717d9a775605d609cb0ed5b3a30c56b83cfaece392"
     },
     {
       "path": "tests/test_alpha7435_turn_hotpath.py",
@@ -784,6 +784,16 @@
       "sha256": "17d3544f44505f77c8054d83f856a55eef083576b207a419817cdf5aa2d9c026"
     },
     {
+      "path": "tests/test_alpha753_agent_tools.py",
+      "size": 38395,
+      "sha256": "78f5ee0ee103757dbb7ba0d5032ef0853228052323539b62bd5f0fb5836c73e8"
+    },
+    {
+      "path": "tests/test_alpha753_coverage_gaps.py",
+      "size": 29896,
+      "sha256": "2059edfdf7efd275d2d7caf9744161104e93bec91a532cd53b58c2d7a0d28aca"
+    },
+    {
       "path": "tests/test_campaign.py",
       "size": 13931,
       "sha256": "8c0d05b4d67b382c29ce8afb3f22ca137d6c9cb2eed69e671b2890326f02e7f4"
@@ -815,8 +825,8 @@
     },
     {
       "path": "tests/test_readme_single.py",
-      "size": 2797,
-      "sha256": "b8405ab808dc9dea552eb7ff3d44cac2c0dbde54ffc67fc888ec7279590c8730"
+      "size": 2793,
+      "sha256": "91afb396a05c1a1b1ab71d335879554f25aefb21b91ded334538e84ba9b3b22b"
     },
     {
       "path": "token_usage.py",
