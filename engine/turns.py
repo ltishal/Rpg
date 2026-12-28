@@ -559,7 +559,8 @@ def _fill_memory_and_scene(state_context, game_state, query, check, setup_turn, 
     state_context["damage_log"] = _DAMAGE_MEMO(game_state.get("damage_log"))
     # Alpha 7.5.6: постоянная память событий, обещания/долги и отношения NPC.
     state_context["key_events"] = key_events.context(game_state.get("key_events"), lookup)
-    state_context["obligations"] = obligations.context(game_state.get("obligations"), lookup)
+    state_context["obligations"] = obligations.context(game_state.get("obligations"), lookup,
+                                                   minute=game_state.get("world_minute"))
     state_context["relationships"] = relations.context(game_state.get("relationships"), lookup)
     resolutions = [message["resolution"][:220] for message in history[-32:]
                    if message.get("role") == "assistant" and isinstance(message.get("resolution"), str)

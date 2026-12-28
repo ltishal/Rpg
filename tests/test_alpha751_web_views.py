@@ -621,6 +621,15 @@ class TestChat:
         assert response.headers["X-Accel-Buffering"] == "no"
         assert response.headers["X-Turn-Id"]
 
+    def test_chat_second_tab_of_the_same_owner_gets_429(self, client, game):
+        with _chat_path(game), patch.object(game, "owner_slot", return_value=False):
+            response = client.post("/api/chat", json={
+                "messages": [{"role": "user", "content": "Оглядываюсь"}],
+                "state": hero(game),
+            })
+        assert response.status_code == 429
+        assert "идёт ход мастера" in response.get_json()["error"]
+
     def test_chat_prints_the_sheet_diag(self, client, game, capsys):
         with _chat_path(game, sheet="лист 10 симв (~3 ток)"):
             response = client.post("/api/chat", json={

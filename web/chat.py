@@ -168,6 +168,9 @@ def api_chat():
         # Alpha 7.4.32: липкий режим правил не растягивает ответ — потолок длины по намерению хода.
         narration_limit = budget(token_diag.get("intent") or token_diag.get("mode"), narration_limit) + _H().INLINE_STATE_EXTRA_TOKENS
     inline_data = {"delta": None}
+    # Alpha 7.5.7: один активный ход мастера на владельца — вторая вкладка не занимает второй слот.
+    if not _H().owner_slot(owner):
+        return _H().jsonify({"error": "У этого игрока уже идёт ход мастера. Дождитесь ответа."}), 429
 
     options = NarrationOptions(
         model=_H().MODEL, setup_tokens=_H().NARRATION_SETUP_TOKENS, retry_tokens=_H().NARRATION_RETRY_TOKENS,
@@ -190,10 +193,18 @@ def api_chat():
         inline_data=inline_data, logger=_H().app.logger,
     )
     return _H().Response(
-        _H().stream_with_context(staged),
+        _H().stream_with_context(_release_owner(staged, owner)),
         mimetype="text/plain; charset=utf-8",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "X-Turn-Id": turn_id},
     )
+
+def _release_owner(chunks, owner):
+    """Поток ответа: слот владельца освобождается, когда ответ дописан или оборван."""
+    try:
+        yield from chunks
+    finally:
+        _H().release_owner_slot(owner)
+
 
 @bp.route("/api/state", methods=["POST"])
 def api_state():

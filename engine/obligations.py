@@ -73,6 +73,9 @@ def normalize_obligation(entry):
     due = _text(entry.get("due"), MAX_DUE)
     if due:
         record["due"] = due
+    due_minute = entry.get("due_minute")
+    if type(due_minute) is int and due_minute >= 0:
+        record["due_minute"] = due_minute
     since = entry.get("since")
     if type(since) is int and since >= 0:
         record["since"] = since
@@ -114,6 +117,8 @@ def merge_obligations(previous, updates, *, source, minute=None, rejected=None):
                         record["status"] = _status(value)
                     else:
                         record[field] = value
+            if type(patch.get("due_minute")) is int and patch["due_minute"] >= 0:
+                record["due_minute"] = patch["due_minute"]
             record["evidence"] = _text(evidence, 200)
         else:
             what = _text(patch.get("what"), MAX_WHAT)
@@ -128,6 +133,8 @@ def merge_obligations(previous, updates, *, source, minute=None, rejected=None):
             due = _text(patch.get("due"), MAX_DUE)
             if due:
                 record["due"] = due
+            if type(patch.get("due_minute")) is int and patch["due_minute"] >= 0:
+                record["due_minute"] = patch["due_minute"]
             if type(minute) is int and minute >= 0:
                 record["since"] = minute
             if record["id"] in by_id:
@@ -151,20 +158,41 @@ def _words(value):
     return set(re.findall(r"\w{4,}", str(value or "").casefold().replace("ё", "е")))
 
 
-def context(obligations, query, limit=MAX_CONTEXT):
-    """Лист перед ходом: открытые обязательства важнее закрытых, тема — важнее давности."""
+def overdue(obligations, minute, limit=MAX_CONTEXT):
+    """Открытые обязательства, срок которых (due_minute) уже прошёл: minute — world_minute."""
+    if type(minute) is not int:
+        return []
+    rows = [item for item in (normalize_obligation(entry) for entry in obligations or [])
+            if item]
+    return [item for item in rows
+            if item["status"] == "open" and type(item.get("due_minute")) is int
+            and item["due_minute"] < minute][:limit]
+
+
+def context(obligations, query, limit=MAX_CONTEXT, minute=None):
+    """Лист перед ходом: просроченные и открытые важнее закрытых, тема — важнее давности."""
     rows = [item for item in (normalize_obligation(entry) for entry in obligations or [])
             if item]
     if not rows or limit <= 0:
         return []
     words = _words(query)
 
+    def is_overdue(item):
+        return (item["status"] == "open" and type(item.get("due_minute")) is int
+                and type(minute) is int and item["due_minute"] < minute)
+
     def relevance(item):
         text = " ".join((item.get("who", ""), item.get("what", ""), item.get("due", "")))
         return len(words & _words(text))
 
     ranked = sorted(enumerate(rows), key=lambda pair: (
-        pair[1]["status"] != "open", -relevance(pair[1]), -pair[0]))
+        pair[1]["status"] != "open", not is_overdue(pair[1]), -relevance(pair[1]), -pair[0]))
     chosen = sorted(pair[0] for pair in ranked[:limit])
-    return [{key: item[key] for key in ("id", "kind", "who", "what", "due", "status")
-             if key in item} for item in (rows[index] for index in chosen)]
+    out = []
+    for item in (rows[index] for index in chosen):
+        entry = {key: item[key] for key in ("id", "kind", "who", "what", "due", "due_minute", "status")
+                 if key in item}
+        if is_overdue(item):
+            entry["overdue"] = True
+        out.append(entry)
+    return out

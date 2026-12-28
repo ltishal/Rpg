@@ -81,9 +81,9 @@ STATE_EXTRACT_PROMPT = """
 Квесты без формальных условий обновляй прежним способом. Передавай тот же id квеста и этапа, сохраняй исходные названия и награду. Закрывай квест после выполнения всех оговорённых этапов, включая сдачу.
 Временные поля по сцене: conditions, position, cover, weapon_in_hand, restrained, dc_modifier, dc_modifier_reasons. Отрази уже совершённое перемещение даже перед запросом броска. При смене сцены обнови cover: "нет", если герой покинул прежнее укрытие без нового. При пустых руках верни weapon_in_hand: "". Если условия прошли, верни пустой список; при отсутствии помех — 0 и []. Связи {name,attitude,note}; faction_clocks {name,progress,max,goal}. При обучении или событии в мире обновляй skills и abilities даже после создания героя.
 Повышение передавай отдельным полем level_upgrade только когда игрок явно выбрал улучшения и мастер подтвердил их в последнем ответе строкой «Повышение до уровня N:». Формат: {"level_upgrade":{"level":2,"stat":"str","ability":{"name":"Рывок","description":"...","uses_max":1,"uses_left":1,"recharge":"short_rest"},"skills":[{"name":"Атлетика","bonus":4,"source":"Воин"}]}}. Используй next_upgrade_level из листа. Для улучшения существующего умения передай его точное имя и новый максимум, сервер сохранит число потраченных зарядов. skills включай, если выбран или улучшен навык. Не дублируй бонусы повышения в других полях JSON. level_history записывает сервер.
-Память событий. key_events: [{id,text,evidence}] — только ключевые события, которые должны пережить свёртку истории: гибель или спасение персонажа, заключённая сделка, открытая тайна, крупная утрата или находка. text — одна строка до 200 символов, evidence — дословная цитата из новой реплики. Не повторяй уже записанные события.
-Обещания и долги. obligations: [{id,kind,who,what,due,status,evidence}] — обещания, долги и обязательства персонажей. kind: promise (обещание), debt (долг), obligation (обязательство); who — кому или кто должен; what — суть; due — срок словами из реплики, если назван; status: open, done или failed. Новое — без id; закрытие — с прежним id и status. evidence — дословная цитата из новой реплики или действия игрока.
-Отношения. relationships: [{name,attitude,note,memory}] — отношение NPC к герою и память о том, что между ними произошло. memory — список коротких записей (до 8); новая запись дописывается к прежним, старые не стирай. Меняй только то, что изменилось в этой реплике.
+Память событий. key_events: [{id,text,evidence}] — только ключевые события, которые должны пережить свёртку истории: гибель или спасение персонажа, заключённая сделка, открытая тайна, крупная утрата или находка. text — одна строка до 200 символов, evidence — дословная цитата из новой реплики. pin: true — событие, которое нельзя терять при переполнении памяти (судьба героя, смерть близкого, клятва); обычные события уходят первыми. Не повторяй уже записанные события.
+Обещания и долги. obligations: [{id,kind,who,what,due,status,evidence}] — обещания, долги и обязательства персонажей. kind: promise (обещание), debt (долг), obligation (обязательство); who — кому или кто должен; what — суть; due — срок словами из реплики, если назван; due_minute — минута мира (world_minute), когда срок истекает, если он назван точно; status: open, done или failed. Просроченное обязательство (overdue: true) — повод для реакции NPC. Новое — без id; закрытие — с прежним id и status. evidence — дословная цитата из новой реплики или действия игрока.
+Отношения. relationships: [{id,name,attitude,note,memory}] — отношение NPC к герою и память о том, что между ними произошло. id — тот же id сущности, что в world_entities; без id запись ищется по имени, а два одноимённых NPC с разными id — две разные записи памяти. memory — список коротких записей (до 8); новая запись дописывается к прежним, старые не стирай. Меняй только то, что изменилось в этой реплике.
 """
 
 
@@ -605,7 +605,8 @@ def _model_state_for_extraction(current, action, latest, result, plan, next_upgr
     model_state["agenda"] = active_events[:12]
     # Alpha 7.5.6: id и суть записей памяти — чтобы мастер закрывал/уточнял их, а не плодил дубли.
     model_state["key_events"] = key_events.context(current.get("key_events"), action + " " + latest)
-    model_state["obligations"] = obligations.context(current.get("obligations"), action + " " + latest)
+    model_state["obligations"] = obligations.context(current.get("obligations"), action + " " + latest,
+                                                   minute=current.get("world_minute"))
     model_state["relationships"] = relations.context(current.get("relationships"), action + " " + latest)
     model_state["recent_event_outcomes"] = _recent_event_outcomes(current)
     if plan:
@@ -934,8 +935,9 @@ def _merge_array_fields(current, new_state, merged):
             merged[f] = list(new_items) + [item for item in old if ident(item) not in seen]
     # Alpha 7.5.6: отношения несут память NPC — дописываем её к прежней записи, а не заменяем запись.
     if isinstance(new_state.get("relationships"), list) and new_state["relationships"]:
-        merged["relationships"] = relations.merge_relationships(current.get("relationships"),
-                                                                new_state["relationships"])
+        merged["relationships"] = relations.merge_relationships(
+            current.get("relationships"), new_state["relationships"],
+            entities=merged.get("world_entities") or current.get("world_entities"))
 
 
 def _apply_hp_and_death(current, merged, new_state, result, rest, history, latest, new_character):

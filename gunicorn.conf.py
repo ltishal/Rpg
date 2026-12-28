@@ -31,6 +31,15 @@ def _seconds(name, default):
         return float(default)
 
 
+def _int(name, default):
+    """Целое из окружения; не число или не положительное — значение по умолчанию."""
+    try:
+        value = int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        value = 0
+    return value if value > 0 else max(1, int(default))
+
+
 # app.py: LLM_TIMEOUT bounds one model call, LLM_QUEUE_TIMEOUT - waiting for a free LLM slot.
 _LLM_TIMEOUT = _seconds("LLM_TIMEOUT", 300)
 _LLM_QUEUE_TIMEOUT = _seconds("LLM_QUEUE_TIMEOUT", 120)
@@ -39,7 +48,8 @@ bind = "0.0.0.0:%s" % os.environ.get("PORT", "8080")
 # One worker: the LLM slot and the API budget live in process memory, a second worker
 # would double both (app.py, LLM_MAX_CONCURRENT).
 workers = 1
-threads = 8
+# Alpha 7.5.7: число потоков — из Railway Variables (GUNICORN_THREADS), по умолчанию 8.
+threads = _int("GUNICORN_THREADS", 8)
 worker_class = "gthread"
 # One /api/state commit in fallback mode: wait for a slot, then two extraction attempts
 # (_fetch_state_delta) - each up to LLM_TIMEOUT. 780 s by default, 60 s short of that sum.

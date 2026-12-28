@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from time import monotonic, perf_counter
+from time import monotonic, perf_counter, sleep
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -66,7 +66,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.5.6"
+APP_REVISION = "world-alpha7.5.7"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -246,6 +246,36 @@ def llm_slot(timeout=None):
             LLM_SEM.release()
 
 
+# Alpha 7.5.7: один активный ход мастера на владельца. Две вкладки одного игрока
+# не занимают два слота модели: вторая получает 429 и ждёт ответа первой.
+_OWNER_SLOTS_LOCK = threading.Lock()
+_OWNER_SLOTS = set()
+
+
+def owner_slot(owner):
+    """Занять слот хода владельца. False — у него уже идёт генерация."""
+    if not owner:
+        return True
+    with _OWNER_SLOTS_LOCK:
+        if owner in _OWNER_SLOTS:
+            return False
+        _OWNER_SLOTS.add(owner)
+    return True
+
+
+def release_owner_slot(owner):
+    if not owner:
+        return
+    with _OWNER_SLOTS_LOCK:
+        _OWNER_SLOTS.discard(owner)
+
+
+# Alpha 7.5.7: короткий повтор после 429/502/503/504 — провайдер моргнул, ход не потерян.
+LLM_RETRIES = max(0, int(os.getenv("LLM_RETRIES", "1")))
+LLM_RETRY_PAUSE = float(os.getenv("LLM_RETRY_PAUSE", "1.5"))
+TRANSIENT_STATUSES = (429, 502, 503, 504)
+
+
 PENALTY_REJECT = (
     "frequency_penalty", "presence_penalty", "unrecognized", "unsupported",
     "unknown field", "unknown parameter", "extra fields", "additional properties",
@@ -328,12 +358,20 @@ def _narration_options(messages, limit, stream, reasoning_effort):
 
 def _create_with_fallback(options, diag=None):
     """Запрос к модели с откатом по параметрам, которые провайдер не принял."""
+    retried = 0
     while True:
         try:
             return _paid_completion(**options)
         except Exception as exc:
             detail = str(exc).lower()
             status = getattr(exc, "status_code", None)
+            if status in TRANSIENT_STATUSES and retried < LLM_RETRIES:
+                # 429/502/503/504 — провайдер моргнул; один короткий повтор дешевле потерянного хода.
+                retried += 1
+                if diag is not None:
+                    diag["retried"] = retried
+                sleep(LLM_RETRY_PAUSE)
+                continue
             if ("stream_options" in options
                     and status in (400, 422, 501)
                     and any(word in detail for word in ("stream_options", "include_usage"))):

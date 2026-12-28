@@ -12,6 +12,7 @@
 import hashlib
 import re
 
+from engine.morph import stems
 from engine.rejections import EVIDENCE, OVERFLOW, SHAPE, collect
 from engine.turn_protocol import evidence_ok
 
@@ -51,6 +52,8 @@ def normalize_event(entry):
     evidence = _text(entry.get("evidence"), MAX_EVENT_EVIDENCE)
     if evidence:
         event["evidence"] = evidence
+    if entry.get("pin"):
+        event["pin"] = True
     return event
 
 
@@ -85,16 +88,32 @@ def merge_key_events(previous, updates, *, source, turn=0, minute=None, rejected
         if type(minute) is int and minute >= 0:
             event["minute"] = minute
         event["evidence"] = _text(patch.get("evidence"), MAX_EVENT_EVIDENCE)
+        pinned = patch.get("pin")
         if ident in by_id:
+            if pinned is None:
+                pinned = events[by_id[ident]].get("pin")
             events[by_id[ident]] = event
         else:
             by_id[ident] = len(events)
             events.append(event)
-    return events[-MAX_KEY_EVENTS:]
+        if pinned:
+            event["pin"] = True
+    if len(events) > MAX_KEY_EVENTS:
+        # Alpha 7.5.7: закреплённые (pin) переживают переполнение, уходят самые старые незакреплённые.
+        pinned_indexes = [index for index, event in enumerate(events) if event.get("pin")]
+        pinned_indexes = pinned_indexes[-MAX_KEY_EVENTS:]
+        rest = [index for index, event in enumerate(events) if not event.get("pin")]
+        room = MAX_KEY_EVENTS - len(pinned_indexes)
+        keep = set(pinned_indexes)
+        if room > 0:
+            keep.update(rest[-room:])
+        events = [events[index] for index in sorted(keep)]
+    return events
 
 
 def _words(value):
-    return set(re.findall(r"\w{4,}", str(value or "").casefold().replace("ё", "е")))
+    """Основы слов запроса: «мечом» и «меч» — одно слово (engine.morph.stems)."""
+    return stems(str(value or ""))
 
 
 def context(events, query, limit=MAX_CONTEXT_EVENTS):

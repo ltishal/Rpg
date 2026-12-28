@@ -1,8 +1,11 @@
 """Private game saves and revision-checked turns, stored on the Railway volume."""
 
 import json
+import os
 import sqlite3
+import time as _time_module
 from contextlib import closing, contextmanager
+from pathlib import Path
 from time import time
 
 from engine.death import (END, NEW_LIFE, REWIND, REWIND_LIMIT,
@@ -10,6 +13,15 @@ from engine.death import (END, NEW_LIFE, REWIND, REWIND_LIMIT,
                           resolve, rewinds_left)
 from engine.content_mode import CONSENT_REQUIRED, MATURE, consent_record, normalize_content_mode
 from engine.history import HISTORY_BATCH, dialogue_chars, window_start
+
+# Alpha 7.5.7: незавершённый ход (резерв) живёт не дольше PENDING_TTL — после обрыва
+# соединения или перезапуска он не блокирует партию навсегда.
+PENDING_TTL = float(os.getenv("PARTY_PENDING_TTL", "900"))
+# Версия структуры базы (PRAGMA user_version). Миграции идут при каждом старте и идемпотентны.
+SCHEMA_VERSION = 2
+# Копия базы каждые BACKUP_EVERY подтверждённых ходов; хранится BACKUP_KEEP последних.
+BACKUP_EVERY = max(1, int(os.getenv("PARTY_BACKUP_EVERY", "100")))
+BACKUP_KEEP = max(1, int(os.getenv("PARTY_BACKUP_KEEP", "5")))
 
 
 class PartyMissing(Exception):
@@ -27,10 +39,12 @@ def _encode(value):
 class PartyStore:
     def __init__(self, path):
         self.path = path
+        self._commits = 0
 
     def initialize(self):
         with closing(self._connect()) as db:
             db.execute("PRAGMA journal_mode=WAL")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS party (
                     id TEXT PRIMARY KEY,
@@ -51,6 +65,7 @@ class PartyStore:
                     action TEXT NOT NULL,
                     reply TEXT NOT NULL,
                     committed_revision INTEGER,
+                    staged_at REAL,
                     PRIMARY KEY(party_id, id)
                 );
                 CREATE INDEX IF NOT EXISTS party_turn_revision
@@ -66,12 +81,57 @@ class PartyStore:
                 );
             """)
             columns = {row["name"] for row in db.execute("PRAGMA table_info(party_turn)")}
+            if version < SCHEMA_VERSION and db.execute("SELECT 1 FROM party LIMIT 1").fetchone():
+                # Копия до миграции: старая база остаётся в backups, даже если ALTER пойдёт не так.
+                try:
+                    self.backup(suffix="-pre-migration")
+                except (OSError, sqlite3.Error):
+                    pass
             with db:
                 if "action_chars" not in columns:
                     db.execute("ALTER TABLE party_turn ADD COLUMN action_chars INTEGER")
                 if "reply_chars" not in columns:
                     db.execute("ALTER TABLE party_turn ADD COLUMN reply_chars INTEGER")
+                if "staged_at" not in columns:
+                    db.execute("ALTER TABLE party_turn ADD COLUMN staged_at REAL")
                 self._migrate_history(db)
+                db.execute("PRAGMA user_version = %d" % SCHEMA_VERSION)
+
+    def backup(self, directory=None, keep=None, suffix=""):
+        """Копия базы через sqlite3 backup API; хранит keep последних копий.
+
+        Копии лежат рядом с базой в backups/ — том Railway сам не версионируется.
+        """
+        keep = BACKUP_KEEP if keep is None else max(1, int(keep))
+        folder = Path(directory) if directory is not None else Path(self.path).parent / "backups"
+        folder.mkdir(parents=True, exist_ok=True)
+        stem = Path(self.path).stem
+        stamp = _time_module.strftime("%Y%m%d-%H%M%S", _time_module.gmtime())
+        target = folder / ("%s-%s%s.sqlite3" % (stem, stamp, suffix))
+        with closing(self._connect()) as source, closing(sqlite3.connect(target)) as copy:
+            source.backup(copy)
+        for old in sorted(folder.glob("%s-*.sqlite3" % stem))[:-keep]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        return target
+
+    def integrity_check(self):
+        """PRAGMA quick_check: «ok» — база цела; иная строка — что именно сломано."""
+        with closing(self._connect()) as db:
+            row = db.execute("PRAGMA quick_check").fetchone()
+        return row[0] if row else ""
+
+    def _after_commit(self):
+        """Каждые BACKUP_EVERY подтверждённых ходов — копия базы."""
+        self._commits += 1
+        if self._commits % BACKUP_EVERY:
+            return
+        try:
+            self.backup()
+        except (OSError, sqlite3.Error):
+            pass
 
     @staticmethod
     def _migrate_history(db):
@@ -123,11 +183,29 @@ class PartyStore:
         return row
 
     @staticmethod
+    def _fresh(row):
+        """Незавершённый ход, который ещё можно продолжить: не старше PENDING_TTL."""
+        if row is None:
+            return False
+        staged_at = row["staged_at"]
+        return staged_at is not None and _time_module.time() - staged_at <= PENDING_TTL
+
+    @staticmethod
     def _pending(db, party):
-        return db.execute("""
+        row = db.execute("""
             SELECT * FROM party_turn
             WHERE party_id=? AND base_revision=? AND committed_revision IS NULL
         """, (party["id"], party["revision"])).fetchone()
+        if row is None or not PartyStore._fresh(row):
+            return None
+        return row
+
+    @staticmethod
+    def _expire_pending(db, party):
+        """Снять зависшие ходы: после обрыва или перезапуска они не блокируют партию."""
+        db.execute("""DELETE FROM party_turn WHERE party_id=? AND committed_revision IS NULL
+                      AND (staged_at IS NULL OR staged_at < ?)""",
+                   (party["id"], _time_module.time() - PENDING_TTL))
 
     @staticmethod
     def _unpack_turn(row):
@@ -349,7 +427,8 @@ class PartyStore:
             pending = self._pending(db, row)
             if pending and pending["id"] != turn_id:
                 raise PartyConflict("В партии уже есть незавершённый ход. Откройте её снова.")
-            return self._snapshot(db, row, start=start), self._unpack_turn(turn)
+            # Протухший (старше PENDING_TTL) резерв не отдаём как готовый ответ: клиент ждёт новый ход.
+            return self._snapshot(db, row, start=start), self._unpack_turn(turn if self._fresh(turn) else None)
 
     @staticmethod
     def _check_revision(row, expected):
@@ -360,16 +439,20 @@ class PartyStore:
         with self._write() as db:
             party = self._party(db, owner, party_id)
             self._check_revision(party, revision)
+            self._expire_pending(db, party)
             pending = self._pending(db, party)
             if pending:
                 if pending["id"] != turn_id or pending["action"] != _encode(action):
                     raise PartyConflict("В партии уже есть другой незавершённый ход.")
+                # Тот же ход повторно: продлеваем резерв, чтобы он не истёк посреди повтора.
+                db.execute("UPDATE party_turn SET staged_at=? WHERE party_id=? AND id=?",
+                           (_time_module.time(), party_id, turn_id))
                 return self._unpack_turn(pending)
             db.execute("""INSERT INTO party_turn(party_id,id,base_revision,action,reply,
-                                                 action_chars,reply_chars)
-                          VALUES(?,?,?,?,?,?,?)""",
+                                                 action_chars,reply_chars,staged_at)
+                          VALUES(?,?,?,?,?,?,?,?)""",
                        (party_id, turn_id, revision, _encode(action), _encode(reply),
-                        dialogue_chars(action), dialogue_chars(reply)))
+                        dialogue_chars(action), dialogue_chars(reply), _time_module.time()))
             return {"action": action, "reply": reply, "request_id": turn_id, "revision": revision}
 
     def commit(self, owner, party_id, revision, turn_id, state, reply, *, base_messages=None,
@@ -394,9 +477,12 @@ class PartyStore:
             if base_messages is not None:
                 start = history_start if type(history_start) is int and history_start >= 0 else 0
                 history = base_messages + [json.loads(turn["action"]), reply]
-                return self._snapshot(db, self._party(db, owner, party_id), history=history,
-                                      start=start, total=start + len(history))
-            return self._snapshot(db, self._party(db, owner, party_id))
+                snapshot = self._snapshot(db, self._party(db, owner, party_id), history=history,
+                                          start=start, total=start + len(history))
+            else:
+                snapshot = self._snapshot(db, self._party(db, owner, party_id))
+        self._after_commit()
+        return snapshot
 
     def discard(self, owner, party_id, revision, turn_id):
         with self._write() as db:

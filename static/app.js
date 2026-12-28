@@ -85,7 +85,7 @@ const EMPTY_STATE = {
   stats:{str:10,dex:10,con:10,int:10,wis:10,cha:10},
   proficiencies:[], skills:[], abilities:[],
   inventory:[], notes:[], quests:[], conditions:[],
-  relationships:[], faction_clocks:[],
+  relationships:[], faction_clocks:[], obligations:[], key_events:[], damage_log:[],
   dc_modifier:0, dc_modifier_reasons:[],
   position:"стоит", cover:"нет",
   weapon_in_hand:"", restrained:false,
@@ -1386,6 +1386,9 @@ function handleCommand(cmd, arg) {
     case '/sheet': return doSheet();
     case '/skills': return doSkills();
     case '/notes': return doNotes();
+    case '/relations': return doRelations();
+    case '/obligations': return doObligations();
+    case '/damage': return doDamageLog();
     case '/save': return doSave(arg);
     case '/load': return doLoad(arg);
     case '/transfer': return doTransfer();
@@ -2030,6 +2033,77 @@ async function loadDeathChoices() {
   } catch (error) { /* подсказки остались встроенными — игра не встанет */ }
 }
 
+/* RELATIONS — вкладка отношений с NPC (Alpha 7.5.7) */
+function doRelations() {
+  if (!state) return;
+  const rows = Array.isArray(state.relationships) ? state.relationships : [];
+  const cards = rows.length ? rows.map(item => {
+    const attitude = (item.attitude !== undefined && item.attitude !== null && item.attitude !== '')
+      ? `<span class="tag">${esc(String(item.attitude))}</span>` : '';
+    const note = item.note ? `<div class="world-meta">${esc(item.note)}</div>` : '';
+    const memory = Array.isArray(item.memory) && item.memory.length
+      ? `<ul class="world-meta">${item.memory.map(line => `<li>${esc(line)}</li>`).join('')}</ul>` : '';
+    return `<div class="note-card"><div class="note-header"><span class="note-title">🤝 ${esc(item.name || 'Без имени')}</span>${attitude}</div>${note}${memory}</div>`;
+  }).join('') : '<div class="tag empty">знакомств пока нет</div>';
+  modalContent.innerHTML = `<h3>🤝 Отношения с NPC</h3>
+    <p class="world-meta">Память NPC о том, что между вами произошло.</p>
+    <div style="max-height:55vh;overflow-y:auto">${cards}</div>
+    <button class="btn primary" style="margin-top:6px" onclick="document.getElementById('modal').classList.remove('open')">Закрыть</button>`;
+  modalEl.classList.add('open');
+}
+
+/* OBLIGATIONS — журнал обещаний, долгов и обязательств (Alpha 7.5.7) */
+function doObligations() {
+  if (!state) return;
+  const rows = Array.isArray(state.obligations) ? state.obligations : [];
+  const minute = Number.isInteger(state.world_minute) ? state.world_minute : null;
+  const kindLabel = { promise: '🤝 Обещание', debt: '💰 Долг', obligation: '📜 Обязательство' };
+  const statusLabel = { open: 'открыто', done: 'выполнено', failed: 'провалено' };
+  const cards = rows.length ? rows.map(item => {
+    const kind = kindLabel[item.kind] || '📜 Обязательство';
+    const status = statusLabel[item.status] || item.status || 'открыто';
+    const late = item.status === 'open' && Number.isInteger(item.due_minute)
+      && minute !== null && item.due_minute < minute;
+    const meta = [];
+    if (item.who) meta.push('кому: ' + esc(item.who));
+    if (item.due) meta.push('срок: ' + esc(item.due));
+    if (Number.isInteger(item.due_minute)) meta.push('до ' + esc(worldTime(item.due_minute)));
+    return `<div class="note-card"><div class="note-header">
+        <span class="note-title">${kind}</span>
+        <span class="note-type-badge">${esc(status)}${late ? ' · просрочено' : ''}</span></div>
+      <div class="note-content expanded">${esc(item.what || '')}</div>
+      ${meta.length ? `<div class="note-meta">${meta.join(' · ')}</div>` : ''}</div>`;
+  }).join('') : '<div class="tag empty">обещаний и долгов нет</div>';
+  modalContent.innerHTML = `<h3>📜 Обещания и долги</h3>
+    <p class="world-meta">Что герой обещал, кому должен и что уже просрочено.</p>
+    <div style="max-height:55vh;overflow-y:auto">${cards}</div>
+    <button class="btn primary" style="margin-top:6px" onclick="document.getElementById('modal').classList.remove('open')">Закрыть</button>`;
+  modalEl.classList.add('open');
+}
+
+/* DAMAGE LOG — журнал полученного и нанесённого урона (Alpha 7.5.7) */
+function doDamageLog() {
+  if (!state) return;
+  const rows = Array.isArray(state.damage_log) ? state.damage_log : [];
+  const cards = rows.length ? rows.slice().reverse().map(item => {
+    const who = item.target === 'hero' ? 'герой' : (item.name || item.target || 'цель');
+    const meta = [];
+    if (item.actor) meta.push(item.actor === 'герой' ? 'герой' : esc(item.actor));
+    if (item.source) meta.push(esc(item.source));
+    if (Number.isInteger(item.hp_before) && Number.isInteger(item.hp_after)) meta.push(item.hp_before + ' → ' + item.hp_after + ' HP');
+    if (Number.isInteger(item.minute)) meta.push(esc(worldTime(item.minute)));
+    return `<div class="note-card"><div class="note-header">
+        <span class="note-title">🩸 ${esc(who)}</span>
+        <span class="note-type-badge">−${esc(String(item.amount ?? 0))} HP</span></div>
+      ${meta.length ? `<div class="note-meta">${meta.join(' · ')}</div>` : ''}</div>`;
+  }).join('') : '<div class="tag empty">урона пока не было</div>';
+  modalContent.innerHTML = `<h3>🩸 Журнал урона</h3>
+    <p class="world-meta">Кто, сколько, чем и когда — считает движок.</p>
+    <div style="max-height:55vh;overflow-y:auto">${cards}</div>
+    <button class="btn primary" style="margin-top:6px" onclick="document.getElementById('modal').classList.remove('open')">Закрыть</button>`;
+  modalEl.classList.add('open');
+}
+
 /* NOTES — отдельная вкладка */
 async function doNotes() {
   if (!state) return;
@@ -2586,6 +2660,7 @@ function doHelp() {
     '<code>/skip-check</code> — пропустить проверку или спасбросок без броска (облегчённый режим; спасбросок от смерти — нельзя)<br>' +
     '<code>/sheet</code> — полный лист<br><code>/skills</code> — умения и навыки<br>' +
     '<code>/notes</code> — заметки, письма, документы<br>' +
+    '<code>/relations</code> — отношения с NPC, <code>/obligations</code> — обещания и долги, <code>/damage</code> — журнал урона<br>' +
     '<code>/world</code> — энциклопедия открытого мира<br><code>/effects</code> — активные эффекты<br>' +
     '<code>/attack цель</code> — атака, <code>/attack цель | другая цель</code> — начать бой с несколькими противниками, <code>/cast умение | цель</code> — способность, <code>/guard</code> — защита, <code>/retreat</code> — отступление<br>' +
     '<code>/design</code> — проекты партии, <code>/design имя</code> — правила проекта, <code>/learn имя</code> — изучить способность<br>' +
@@ -2871,6 +2946,9 @@ document.querySelectorAll('#drawer .btn[data-action]').forEach(btn => {
     else if (a === 'effects') showActiveEffects();
     else if (a === 'skills') doSkills();
     else if (a === 'notes') doNotes();
+    else if (a === 'relations') doRelations();
+    else if (a === 'obligations') doObligations();
+    else if (a === 'damage') doDamageLog();
     else if (a === 'save') doSave();
     else if (a === 'load') doLoad();
     else if (a === 'transfer') doTransfer();
