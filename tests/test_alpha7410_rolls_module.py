@@ -56,12 +56,15 @@ def app_module():
 
 class ThinRouteTest(unittest.TestCase):
     def test_app_no_longer_owns_the_dice_rules(self):
+        # Alpha 7.5.0: тело /api/roll переехало из app.py в web/chat.py — правила по-прежнему
+        # не в маршруте, а вызов resolve_roll( теперь там; app.py реэкспортирует модуль.
         text = (ROOT / "app.py").read_text(encoding="utf-8")
         self.assertNotIn("def roll_dice", text)
         self.assertNotIn("DICE_RE", text)
         self.assertNotIn("profile(attacker)", text)
         self.assertNotIn("ranged_enchant_dice", text)
-        self.assertIn("resolve_roll(", text)
+        self.assertNotIn("def roll_dice", (ROOT / "web" / "chat.py").read_text(encoding="utf-8"))
+        self.assertIn("resolve_roll(", (ROOT / "web" / "chat.py").read_text(encoding="utf-8"))
 
     def test_app_reexports_the_module_functions(self):
         module = app_module()

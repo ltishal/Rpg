@@ -462,21 +462,6 @@ def _is_hero_word(word, name):
     return bool(stem) and word.casefold().startswith(stem)
 
 
-def status_line(state):
-    """Короткая строка для листа и промпта."""
-    down = down_state(state)
-    if not down:
-        return ""
-    if down["state"] == DEAD:
-        return "погиб"
-    if down["state"] == DYING:
-        return (f"при смерти (успехи {down.get('successes', 0)}/{SAVE_TARGET}, "
-                f"провалы {down.get('failures', 0)}/{SAVE_TARGET})")
-    if down["state"] == STABLE:
-        return "стабилизирован, без сознания"
-    return "без сознания"
-
-
 def allies_present(state):
     """Союзники рядом: живые NPC в той же локации, кроме самого героя."""
     scene = state.get("scene") if isinstance(state.get("scene"), dict) else {}

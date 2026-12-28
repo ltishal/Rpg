@@ -8,6 +8,7 @@ source =
     journal_admin
     token_usage
     tools
+    web
     eval
 
 [report]

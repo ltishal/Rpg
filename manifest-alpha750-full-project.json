@@ -1,12 +1,12 @@
 {
-  "archive": "alpha743-full-project.zip",
-  "built": "2026-12-25",
-  "app_revision": "world-alpha7.4.3",
+  "archive": "alpha750-full-project.zip",
+  "built": "2026-12-28",
+  "app_revision": "world-alpha7.5.0",
   "files": [
     {
       "path": ".coveragerc",
-      "size": 339,
-      "sha256": "47ad30877976dcaf9f5f034742b2ab66cbb9d540d7ee3ad0e6c3c93042ae2cd6"
+      "size": 347,
+      "sha256": "278faea2d49a21f26a843c1205cdd5ccc047d1f793de301adcc20c0dd548496a"
     },
     {
       "path": ".github/workflows/agent-review.yml",
@@ -24,164 +24,19 @@
       "sha256": "be1918f27c927f06cbef97b8808542e2db6bf55803f3a1b523bfbeb2d51e4a68"
     },
     {
-      "path": "CHANGELOG_ALPHA_5_3_0.md",
-      "size": 75841,
-      "sha256": "a628e71e7fb8d6fa269f764bae2e72af531fcaa422127c19988ba757df736abd"
-    },
-    {
       "path": "Procfile",
       "size": 43,
       "sha256": "c0d230a8ec2d75a9b954565f83771a27d3d1b916bb4bcc06540626dd849bb36c"
     },
     {
       "path": "README.txt",
-      "size": 318971,
-      "sha256": "e859d8ed900ac25a210ec04bac049f4d77a3a8dc1512918799379732edfa04f4"
-    },
-    {
-      "path": "REPORT-alpha54.md",
-      "size": 13792,
-      "sha256": "2120e1b7ff895665da8b273a55cb5ced023901ad0ed1a5a3edf74c3ce489196f"
-    },
-    {
-      "path": "TEST_RESULTS.txt",
-      "size": 16009,
-      "sha256": "61d48e2f5d06c73640fe1deb205bac556401b0dfa77942646cf66bc6b1b3d13d"
-    },
-    {
-      "path": "alpha590-death-save-hint.patch",
-      "size": 11167,
-      "sha256": "cb77434efbbad716c602a3c7dabd821cd066c562d571d6c9db0fb77dc60b478b"
-    },
-    {
-      "path": "alpha591-namesake-fix.patch",
-      "size": 20478,
-      "sha256": "09d6b0d38b7eef5f601beb890ab783944cc540e1b77c9a937a337474b78601d5"
-    },
-    {
-      "path": "alpha592-inventory-economy.patch",
-      "size": 37250,
-      "sha256": "5f34d3395ab052fd3319eb4bfb9e7ce4d31729755e76b12c78be2c232c677aae"
-    },
-    {
-      "path": "alpha600-entity-death.patch",
-      "size": 8762,
-      "sha256": "eef8419da52e1ce9f223f03caf842ac1f04652dcbb54c0952061c03598bde9d6"
-    },
-    {
-      "path": "alpha600-release.patch",
-      "size": 9387,
-      "sha256": "b8f2244d673165be91467d153917aeb1775d646138189f6d1a9bb360a6f5bb0d"
-    },
-    {
-      "path": "alpha621-dc-class.patch",
-      "size": 48359,
-      "sha256": "e18d1871b0bbd7c523f6afcf3d1c52d02f097ebfefaaa52c2cc3243e8f8a10fa"
-    },
-    {
-      "path": "alpha630-kill-xp.patch",
-      "size": 23103,
-      "sha256": "f35611bae03707c24507ffa86252bcd1ab032bf18f8a6c0767afebd66e66cb39"
-    },
-    {
-      "path": "alpha631-civilian-xp.patch",
-      "size": 28017,
-      "sha256": "51576d99e7159e3db0570f43783496c7e62f2a3fef9ab0f5558f1d5cf306208a"
-    },
-    {
-      "path": "alpha632-eval.patch",
-      "size": 341890,
-      "sha256": "ef1ece849cdc2841fdfe715f3758eb5fbb272a94b5d13f8de61044b3b2f5da8f"
-    },
-    {
-      "path": "alpha633-hardening.patch",
-      "size": 52964,
-      "sha256": "4e876bf72d23adce46793a38fd21768e919310cb06be4db122b138cfcf57eece"
-    },
-    {
-      "path": "alpha634-civilian-kill.patch",
-      "size": 30992,
-      "sha256": "a6052127892db0a9dae1804745c691235bd340b167945cb1fad467eac1f0b88f"
-    },
-    {
-      "path": "alpha635-legacy-civilians.patch",
-      "size": 24564,
-      "sha256": "cb35ef01818cdb7432bfb4cadb5067764073d397cd9010ffe995780309670cac"
-    },
-    {
-      "path": "alpha636-ci-workflows.patch",
-      "size": 16095,
-      "sha256": "83962d44e2e68b3e40aa260a38f0633eeb0e074b1175518a41dafb480a874bd3"
-    },
-    {
-      "path": "alpha637-word-forms.patch",
-      "size": 53162,
-      "sha256": "cedfdf66689ac677af0e37c0c174fd3da64d8657d148c67087425db2e0bcfe17"
-    },
-    {
-      "path": "alpha638-party-delete.patch",
-      "size": 16197,
-      "sha256": "ee1be573060f2c67b23bc9f09483e4c4596af87ed1df7774d458c282bfb6636c"
-    },
-    {
-      "path": "alpha640-death-save.patch",
-      "size": 26860,
-      "sha256": "60f0a77c9e5c837d9817b8f28900585895bd58e4fd4088f657089134b96ed942"
-    },
-    {
-      "path": "alpha641-quest-accept.patch",
-      "size": 26723,
-      "sha256": "00cc9e715938326d701c9323f41b3a4509122159f77189a2f6c7afb1dea66445"
-    },
-    {
-      "path": "alpha642-inventory-world.patch",
-      "size": 117436,
-      "sha256": "6d99826067670b46c5b74e5ce6d652779ca500b7b99cfbf9904da5e5af9af948"
-    },
-    {
-      "path": "alpha643-balance-long-play.patch",
-      "size": 35835,
-      "sha256": "ff3b67c725ea2131d4fb665efda03728a095668a2b8fa91c01c7f05b43e295cc"
-    },
-    {
-      "path": "alpha644-armor-variants.patch",
-      "size": 50133,
-      "sha256": "e3dec25b47d7b3d999bb1e6e06a1d1c6662c26ab26a0e94bcea8d26aa2f66cac"
-    },
-    {
-      "path": "alpha645-master-state.patch",
-      "size": 31751,
-      "sha256": "d95653ec2210a2aab52db0dd3e2a2408f5d95c08ddc1f99966436816fd970c12"
-    },
-    {
-      "path": "alpha646-quality.patch",
-      "size": 125404,
-      "sha256": "306af5ae7d50c9556411ee0beffb07f2f57200974b2b9061cfadd1b71e28b187"
-    },
-    {
-      "path": "alpha647-quality.patch",
-      "size": 26276,
-      "sha256": "9f9a810eaf20a8388c8d1bf407e60e4bea0d2a65bdd2ce04a33df69b8adcd4fc"
-    },
-    {
-      "path": "alpha648-enchant-dice.patch",
-      "size": 59688,
-      "sha256": "9a4d370d9ad250a64a227e4e48a168995becd8be834a1a190636cc824cd04e85"
-    },
-    {
-      "path": "alpha650-story-mode.patch",
-      "size": 66122,
-      "sha256": "77e7638d0af90984f111573ec1cca927e84d2606eaee80fe96eea432194f189d"
-    },
-    {
-      "path": "alpha700-engine-brief.patch",
-      "size": 44951,
-      "sha256": "b2f846ac36db58c6b86b7e3ce461be1ae4fceed46ad6af5044853fa45622d862"
+      "size": 383504,
+      "sha256": "cfcadbed5e30f4273df7daee7e62585599ab10c3191f1eedb7f3fb61cf412e49"
     },
     {
       "path": "app.py",
-      "size": 86241,
-      "sha256": "e2283d98466b581da6dccd7dbbf6ffcfa95bd4f54765823e5bd5efdef8502d77"
+      "size": 84186,
+      "sha256": "d4b8d1eb7cbd8b2315641ccc21b6c89e15f6de463a9a25c95886bc94614459e5"
     },
     {
       "path": "campaign.py",
@@ -220,8 +75,8 @@
     },
     {
       "path": "engine/combat.py",
-      "size": 53340,
-      "sha256": "d39475170d995009e7e1057f8e760058df393239b6f694766018a4cb0e0b8049"
+      "size": 68848,
+      "sha256": "048b0588d422cd9d9830920852a6c5e2c0c17d6339e3b57f02845a4a529e6345"
     },
     {
       "path": "engine/constructor.py",
@@ -254,19 +109,24 @@
       "sha256": "1a36e6eb442b8a9fe0e570786f0934d5319c15236c8d21830dbc8b1c62d642d0"
     },
     {
+      "path": "engine/damage_log.py",
+      "size": 5474,
+      "sha256": "a812652a897493bf837cbdfc689ff15f18889ce1a3fcd93294d1232374f876fb"
+    },
+    {
       "path": "engine/death.py",
-      "size": 41793,
-      "sha256": "d9041d8b1107f9ceb87e91e02bd8abcc1b9a91200d6f20dfcf26657b72ea8fd8"
+      "size": 41225,
+      "sha256": "0fc93461532865f4a070081002d21b1efbce88583bd65688e13a4b704fc4efbb"
     },
     {
       "path": "engine/economy.py",
-      "size": 51292,
-      "sha256": "1cba5df43544d4664e8b856dd35d52daf66e18ae6be39c9818c4334f8cff9314"
+      "size": 51905,
+      "sha256": "f65376407a8f8a7dd3aa4fa82a48b91decfcb044efb27a333302070a38c74d2d"
     },
     {
       "path": "engine/effects.py",
-      "size": 30336,
-      "sha256": "6501dd10091d15b6d6d3e9ff0d934b39d8f8b96c234b31c4d703afecaf4f1322"
+      "size": 31031,
+      "sha256": "7493a4574b161a093e1af4407e85fb254c42320f85712aa885f80ccb55ea7367"
     },
     {
       "path": "engine/equipment.py",
@@ -314,34 +174,39 @@
       "sha256": "3229f5240a9f83785887d43188f284f0bfc271e55b21ed96a60c0c75a5c5c6e7"
     },
     {
+      "path": "engine/rolls.py",
+      "size": 6578,
+      "sha256": "57c1e584a8607a7785960fae3292deb744625b8a115045380b74efedcec291b1"
+    },
+    {
       "path": "engine/rules.py",
       "size": 5043,
       "sha256": "d4c7e52925e04d25d6a9ba31af4af59201acdb4892a2427d6cf716d91e693587"
     },
     {
       "path": "engine/state.py",
-      "size": 109565,
-      "sha256": "e7c715fb8bba15f5a2af5e630f95ff4ba4c5932651e0a8eeb02e8dfcf9df63de"
+      "size": 117452,
+      "sha256": "727e969ac23f42dd1df123420ba4e2340862ddbb8dc85a3003b9efb8370d91dc"
     },
     {
       "path": "engine/story_mode.py",
-      "size": 11096,
-      "sha256": "c09c4b86662f1dba5de2dd6f80fe5d4b0feeb29c685a31353688012ad645751a"
+      "size": 11038,
+      "sha256": "45f39bc89dec89aa4bf39330ab00801e4a69f35320359243145d42a2f59d2761"
     },
     {
       "path": "engine/token_policy.py",
-      "size": 8088,
-      "sha256": "2827e4bf547b9c22aabc3dd2ee693b67c101eb6acb026728be69f8161bdccef3"
+      "size": 17069,
+      "sha256": "e2309f0984837a8d56f00e77bb2470bc0b17a63983e657c43bb3153c4216a8ec"
     },
     {
       "path": "engine/turn_protocol.py",
-      "size": 22262,
-      "sha256": "51fffa8695ee22c574e722bb7fcbe77bdb331473dad89751d7358cb588feec16"
+      "size": 22534,
+      "sha256": "5bad72491ef13fa409e79c437c5ca1b94874e5a3886f898baa6708ead7b310d6"
     },
     {
       "path": "engine/turns.py",
-      "size": 86644,
-      "sha256": "30a1c6490ff129c356ec2020633027ead9adfa4a51375704ab589efc9427e5c2"
+      "size": 95626,
+      "sha256": "fade7ab42ef10adf635dc97ac5ee9befd89a1909908a25bd5c236e6d53896a4f"
     },
     {
       "path": "engine/victory.py",
@@ -350,8 +215,8 @@
     },
     {
       "path": "engine/world.py",
-      "size": 70618,
-      "sha256": "f715e0fef7b7a6ed38f949d9fddbfee75f7d81f9489eacc8fa477e07c7858369"
+      "size": 71463,
+      "sha256": "3206f5675d474e48d2080c5794178e3c1509f3ab0b61b832bc96ae1bc8d96b50"
     },
     {
       "path": "eval/__init__.py",
@@ -360,8 +225,8 @@
     },
     {
       "path": "eval/corpus.py",
-      "size": 9536,
-      "sha256": "224e5bfb24a2942f60f11b65f731b922d258ec681c568820b702d8c011ddef6c"
+      "size": 14199,
+      "sha256": "9e687e91b72cd777dfc5f71e33d2a807db52337f97df8ed3ae81904e6970a1bc"
     },
     {
       "path": "eval/providers.py",
@@ -370,13 +235,13 @@
     },
     {
       "path": "eval/report-scripted.json",
-      "size": 259787,
-      "sha256": "a2b6226d94edf48918213da5a4133acdac0201d5949f7ee102f0d00e05657f87"
+      "size": 437649,
+      "sha256": "5aeddeafaa076ef2cde1d83840871943c7870395f0d09c394333c23ce643a28e"
     },
     {
       "path": "eval/report-scripted.md",
-      "size": 39193,
-      "sha256": "4c9b7153f3f4762869c91ed442abd79df8a102817092b1479236df187e46cffb"
+      "size": 55824,
+      "sha256": "ed3646e5cf4cd89d47f0ab5baf186e9568b5086a4a57f370faf0bf323486776e"
     },
     {
       "path": "eval/run.py",
@@ -395,8 +260,8 @@
     },
     {
       "path": "party_store.py",
-      "size": 20282,
-      "sha256": "086fc05e858aaa54b16d5f4c87832a54e321da434e9b4f739cd02aa95d0816b2"
+      "size": 21143,
+      "sha256": "0df3244e9e382b96932ad321c61dd5a864ad9f4d9a0ab0b642db9dbeb104c458"
     },
     {
       "path": "railway.json",
@@ -430,13 +295,13 @@
     },
     {
       "path": "templates/index.html",
-      "size": 177690,
-      "sha256": "466107fa44220547be679c2701258b54b48434116c09381ec22e3a4acdd51ec7"
+      "size": 180287,
+      "sha256": "4a5d89739b1c1270e34bc373f77d54c1d364f8137245cd778cde35a6b459d177"
     },
     {
       "path": "templates/token_usage.html",
-      "size": 6422,
-      "sha256": "fc6e7fa7489dc199e490e8153aeb1004431e098c313a26daf6a1b2da48c07316"
+      "size": 6501,
+      "sha256": "90bdf098f6b77c313d9c922c0eab382ca870a56ffc4dc375dfc1fffa895197a7"
     },
     {
       "path": "templates/waiting.html",
@@ -445,8 +310,8 @@
     },
     {
       "path": "tests/README.md",
-      "size": 16739,
-      "sha256": "96f57d8ab5c1550dbe483a14f4dffc1532b01bb7dbfd6be39d9ad6c86c5764cd"
+      "size": 17614,
+      "sha256": "82db851e38a7c1f40027a4a889722dc90cb2b6c77ecf559639561d58ac490e4f"
     },
     {
       "path": "tests/test_agent_tools.py",
@@ -605,8 +470,8 @@
     },
     {
       "path": "tests/test_alpha601_engine_first.py",
-      "size": 10618,
-      "sha256": "60b4de892a67d506fd02c50ef7b5b07a8c07ed26f4548081fb194df2a09553ca"
+      "size": 11148,
+      "sha256": "1699e993fe3dce9e8b65ea833982f50387911f59e4940283ba620b04475412e7"
     },
     {
       "path": "tests/test_alpha630_kill_xp.py",
@@ -695,8 +560,8 @@
     },
     {
       "path": "tests/test_alpha645_master_state.py",
-      "size": 13225,
-      "sha256": "a47a7edd5092513901cd52b9282f851ae08c328677fc1e730eea8c3ed668238c"
+      "size": 13569,
+      "sha256": "2954fffdf78199e0c4cc7baf646355f5ca4eda0a101880e852098ab41ffdf4fd"
     },
     {
       "path": "tests/test_alpha646_observability.py",
@@ -710,8 +575,8 @@
     },
     {
       "path": "tests/test_alpha648_enchant_dice.py",
-      "size": 12020,
-      "sha256": "101275a659f94f27930fd7a024ebdc4f7fff9e49b1b119d60ea534f4c9e93921"
+      "size": 12502,
+      "sha256": "8abb5641ebf530a857b9f848c2100131a6359914b08a7aaf38de14b901cd5a8d"
     },
     {
       "path": "tests/test_alpha650_story_mode.py",
@@ -740,8 +605,8 @@
     },
     {
       "path": "tests/test_alpha710_memory.py",
-      "size": 7318,
-      "sha256": "363620508df75c0a07a72c75fa5e118a504a6c7136f972d78987ad00b00ea1da"
+      "size": 8022,
+      "sha256": "3329ee66464b9f0fde13a97e3525171d50822aa1c984e2e98e2fe6b189da5169"
     },
     {
       "path": "tests/test_alpha720_device.py",
@@ -750,8 +615,8 @@
     },
     {
       "path": "tests/test_alpha730_tokens.py",
-      "size": 6273,
-      "sha256": "56f697ec7d602218219fc42149d6621dae5d823fb7eab4e89eecf9cf54e054f7"
+      "size": 6481,
+      "sha256": "d689ef78c2af64fa7ee5af044bb2bc93a9402bf84cc7997e04416b8d0c6d0086"
     },
     {
       "path": "tests/test_alpha740_damage_binding.py",
@@ -759,9 +624,79 @@
       "sha256": "a1b3f49f3f6bc52852463a137f852351f3d9747bf71c05c5b96c5e90f98512ef"
     },
     {
+      "path": "tests/test_alpha7410_rolls_module.py",
+      "size": 7517,
+      "sha256": "d6dc74b416b5d245cece97b21e5856c104c5a4c34b855f5ec8cc1d050249fad9"
+    },
+    {
+      "path": "tests/test_alpha7411_state_wire.py",
+      "size": 4904,
+      "sha256": "1cdc4a2a8f49f1599ba3d6c3588c748c3d4a85e02e87bd83cfb1b89e8ade539a"
+    },
+    {
+      "path": "tests/test_alpha7412_state_patch.py",
+      "size": 9647,
+      "sha256": "11cfcf0d64e20b3b28a90ac5a92c35ae9bc3ed2c67ec116df66f367002affe18"
+    },
+    {
+      "path": "tests/test_alpha7413_prompt_cache.py",
+      "size": 10224,
+      "sha256": "1592380b61d70b0dffcde41fd24eff060758419030279d5e4b694390a365328e"
+    },
+    {
+      "path": "tests/test_alpha7415_prefix_probe.py",
+      "size": 5539,
+      "sha256": "01f3eeb8c81f95bbecbb4756cd06d75a21f7afeaf9de3271008b7578dc3543aa"
+    },
+    {
+      "path": "tests/test_alpha7419_cache_test.py",
+      "size": 9661,
+      "sha256": "4ffde8d03188674cda76e2904218ae3a61eaaacfd8c7286756a171ac103327bc"
+    },
+    {
+      "path": "tests/test_alpha7419_sticky_notes.py",
+      "size": 7070,
+      "sha256": "2e35573f56267da60d0934b0e7fde070b65c1f3d0f96361c0aa73e57f9abc8a6"
+    },
+    {
       "path": "tests/test_alpha741_hostiles_scene.py",
       "size": 7470,
       "sha256": "5ae2d80b5c7c4d9d369ad96394d0e363de7cc7eb88c4daeb04006bf390a34f37"
+    },
+    {
+      "path": "tests/test_alpha7421_sheet_entities.py",
+      "size": 6891,
+      "sha256": "680ca35c42e6d5b9bf284195719c77ce17fe8b5adc89b00f6ad2a91960b8c2cc"
+    },
+    {
+      "path": "tests/test_alpha7423_summary_prefix.py",
+      "size": 5863,
+      "sha256": "24d1d5f0c74972fa01a9ddc52f1430a1cec7b997696fd9b199fd8a05de5858f2"
+    },
+    {
+      "path": "tests/test_alpha7425_sheet_diag.py",
+      "size": 4587,
+      "sha256": "7efb9917a0e156e95093b26f5d39ea3b99db30015ae7e06b59b44c33d58341af"
+    },
+    {
+      "path": "tests/test_alpha7426_engine_tag.py",
+      "size": 5447,
+      "sha256": "aadc0cee3e298b76ec50caa47a031e464e1bb641e64f8ae745d770746a098058"
+    },
+    {
+      "path": "tests/test_alpha7427_sheet_facts_compact.py",
+      "size": 3839,
+      "sha256": "1e88545dae8732fe54d7601a676fe436d38f40a0cf29482d8be84724851d91c6"
+    },
+    {
+      "path": "tests/test_alpha7428_initiative_roll.py",
+      "size": 6734,
+      "sha256": "bde60d1982d18162ef8acd4af24d607833dd0e8ee622fe9cbf5a379b59872a05"
+    },
+    {
+      "path": "tests/test_alpha7429_initiative_order.py",
+      "size": 14785,
+      "sha256": "bf4752a5654562290cadd44bd4330c1996d17afde78f0652424cb6c63e39b918"
     },
     {
       "path": "tests/test_alpha742_import_graph.py",
@@ -769,9 +704,69 @@
       "sha256": "20adc3c34a5eec9af06555f3f78a577caf4cc7b1f7aa9b03c4c76f9b0b3be6b7"
     },
     {
+      "path": "tests/test_alpha7430_battle_order_display.py",
+      "size": 9683,
+      "sha256": "79c6e2980fabf5a6e140ca474b839a3c5604fef639331fb5cb1c4ea4c0056898"
+    },
+    {
+      "path": "tests/test_alpha7431_battle_sheet_dupes.py",
+      "size": 6120,
+      "sha256": "80093c03ba0a27fd5c4699c18d98d69c14745baa6e67ad77d580b444e123ff0e"
+    },
+    {
+      "path": "tests/test_alpha7432_sticky_rules.py",
+      "size": 6234,
+      "sha256": "fb307a29d6caa2b3415808ac25e30633a80aff69b27ccebbb119664427f3aa8d"
+    },
+    {
+      "path": "tests/test_alpha7434_coin_display.py",
+      "size": 3261,
+      "sha256": "27851990832a566a6b07cd3fde83e2457e1b36613dc338553d0074625d0632b6"
+    },
+    {
+      "path": "tests/test_alpha7435_repo_hygiene.py",
+      "size": 3428,
+      "sha256": "72b13448f179f277cc379e8bed85d0a22fc54c977f4ccacede25b2a4d8f4adbb"
+    },
+    {
+      "path": "tests/test_alpha7435_turn_hotpath.py",
+      "size": 28031,
+      "sha256": "aff978e889915e382b6d886826404c49147a887bf5eb31b95dbd6a59c7d7bdec"
+    },
+    {
       "path": "tests/test_alpha743_effect_kill_xp.py",
       "size": 5616,
       "sha256": "4535bfd2b01f2ea466214593d3c1508cf422dd0360bd0cb85932ddae36af3edf"
+    },
+    {
+      "path": "tests/test_alpha744_damage_log.py",
+      "size": 11109,
+      "sha256": "1c993c4106665154ded2bae03a935a813cd32f6890b03f9794e5cf6eabe70021"
+    },
+    {
+      "path": "tests/test_alpha745_narrative_initiative.py",
+      "size": 10147,
+      "sha256": "1c83953e63979d0e2e4ce6c72faf4674f9c43535e99e795410b0dd54dedee856"
+    },
+    {
+      "path": "tests/test_alpha746_enemy_turn_pending.py",
+      "size": 16527,
+      "sha256": "21a2dce5b6f6d427ae6cb70cfcad3613c386ac3a48172be0078d70db6d84da37"
+    },
+    {
+      "path": "tests/test_alpha747_enemy_attack_profile.py",
+      "size": 9476,
+      "sha256": "3f073641ae40cdf7e39a46b0af2c1472edfddae78c77dde2fc21ebacaf2da0dc"
+    },
+    {
+      "path": "tests/test_alpha748_enemy_turn_resolved.py",
+      "size": 19298,
+      "sha256": "517d3f52d6acaae5c7f2b1205729b5f9ad810f3bebae5216d4b72e9881c59ec0"
+    },
+    {
+      "path": "tests/test_alpha749_eval_combat.py",
+      "size": 7705,
+      "sha256": "485eb71b9edf3b78fe8b50a0d86f6dcac8e424f0899e7ab0729c410c768e5ace"
     },
     {
       "path": "tests/test_campaign.py",
@@ -790,8 +785,8 @@
     },
     {
       "path": "tests/test_inline_integration.py",
-      "size": 163656,
-      "sha256": "8607d9840d63fd1894179393245dcbbc9cf4eb7665a6f74f26b249a15079f361"
+      "size": 163654,
+      "sha256": "c43df58c805196814c820df4b39ea9039d8a5fe0bbd9297121f37e77a1adeb6b"
     },
     {
       "path": "tests/test_npc_identity.py",
@@ -805,18 +800,18 @@
     },
     {
       "path": "tests/test_readme_single.py",
-      "size": 2100,
-      "sha256": "c443d2fbf2396c63a6ca4e884b3c936f4d967b53e1db80852684b028587f467d"
+      "size": 2797,
+      "sha256": "1acf15bd18f3541f387885ba8721900f3e4dd0b47d4e79218a83690bdacd7583"
     },
     {
       "path": "token_usage.py",
-      "size": 9002,
-      "sha256": "3781a59a1d77da6f555818050e0b73287a60794367cdb996d8b405b65ddfb72a"
+      "size": 9112,
+      "sha256": "e9dd384d85debb1a543be22ef9a633032aac245e4837d9ddf5e5946c67d2f6f9"
     },
     {
       "path": "tools/agent/README.md",
-      "size": 10680,
-      "sha256": "4a2cee0501393839beab737749d7b0c1d5dbed333254b7eb1200dfadd3dc6653"
+      "size": 10666,
+      "sha256": "1ab1c2058170c736b73c461f29790ebffdf24a29263792ec2d369b30ee4bb515"
     },
     {
       "path": "tools/agent/__init__.py",
@@ -835,13 +830,13 @@
     },
     {
       "path": "tools/agent/invariants.py",
-      "size": 15353,
-      "sha256": "caf8aa1a3b188dede57d99c495a5803a3a3da65682a2a83ea344a4889fc73fa8"
+      "size": 15339,
+      "sha256": "87d27662c7e13136be5864f663aaa5f9fa3f8ed30406dc48cae471fd207c612f"
     },
     {
       "path": "tools/agent/mutate.py",
-      "size": 9672,
-      "sha256": "478d226685cffd55aa46dc05f5b69616de78f33d0a9a5431871148f261e37b0e"
+      "size": 9658,
+      "sha256": "60d5ef098df20e1d45f6f95d50c0870332a1f492f552075dc13d1f203385670b"
     },
     {
       "path": "tools/agent/prompts/reviewer.md",
@@ -887,6 +882,46 @@
       "path": "tools/probe_damage.py",
       "size": 24639,
       "sha256": "361dcfe44975de577da5a3aa9f999d97101640dd5f940e05cbdd5afcd6fa7881"
+    },
+    {
+      "path": "tools/turn_cost_probe.py",
+      "size": 14063,
+      "sha256": "a163299bb8eabbb95277c988b9f390c4483a8d9db47ca17eb5e794315178b1ae"
+    },
+    {
+      "path": "web/__init__.py",
+      "size": 394,
+      "sha256": "08ab88855beb4beed925913563ca17b2aead95c678de9310409684294afa62c5"
+    },
+    {
+      "path": "web/_host.py",
+      "size": 2256,
+      "sha256": "a270459b32f47ce9a9aa5d3029c06709a3c145f77f12519dc5e77bbc7272a144"
+    },
+    {
+      "path": "web/admin.py",
+      "size": 2994,
+      "sha256": "e3e95d862ac27edf359e2d60af46877f4d270183f9b962ca9ef9b64bdc0541a8"
+    },
+    {
+      "path": "web/chat.py",
+      "size": 13640,
+      "sha256": "5bc0d7659387c89059ca6dbd2cd4c44f0a27dcd303ea6def0f456de60aedf53d"
+    },
+    {
+      "path": "web/pages.py",
+      "size": 6199,
+      "sha256": "9530ccea3977efad9e366cf705d4d8dca840b7de7a13a0767cc9f8187149b7c8"
+    },
+    {
+      "path": "web/parties.py",
+      "size": 8485,
+      "sha256": "21dd45d7ddcb58c349dda1372a603433dd8c53aab8d39d3550d037eafae22128"
+    },
+    {
+      "path": "web/saves.py",
+      "size": 6195,
+      "sha256": "941968d3dd7a5dd11d7f0fb33b25ba6e427d5b0be72ff5a46d8125445767b553"
     }
   ]
 }

@@ -12,7 +12,7 @@ import json
 import secrets
 import sqlite3
 import hashlib
-import tempfile
+import tempfile  # noqa: F401
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -22,24 +22,24 @@ from time import monotonic, perf_counter
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from flask import Flask, request, jsonify, Response, render_template, stream_with_context
+from flask import Flask, request, jsonify, Response, render_template, stream_with_context  # noqa: F401
 from itsdangerous import URLSafeSerializer
 from openai import OpenAI
 
-from campaign import CANCEL_CHECK_COMMAND, CANCEL_CHECK_REPLY, active_check
+from campaign import CANCEL_CHECK_COMMAND, CANCEL_CHECK_REPLY, active_check  # noqa: F401
 from engine.api_budget import ApiBudget, BudgetExceeded, estimated_units
 from engine.brief import turn_brief
-from engine.death import (choice_catalog, death_mode_catalog, normalize_choice,
-                          normalize_death_mode)
-from engine.story_mode import (SKIP_CHECK_COMMAND, SKIP_CHECK_ERROR,
-                               normalize_story_mode, skippable_check, story_mode_catalog)
-from engine.content_mode import (CONSENT_REQUIRED, CONSENT_VERSION, DISCLAIMER_TEXT, MATURE,
-                                 content_mode_catalog, normalize_content_fields,
-                                 normalize_content_mode)
+from engine.death import (choice_catalog, death_mode_catalog, normalize_choice,  # noqa: F401
+                          normalize_death_mode)  # noqa: F401
+from engine.story_mode import (SKIP_CHECK_COMMAND, SKIP_CHECK_ERROR,  # noqa: F401
+                               normalize_story_mode, skippable_check, story_mode_catalog)  # noqa: F401
+from engine.content_mode import (CONSENT_REQUIRED, CONSENT_VERSION, DISCLAIMER_TEXT, MATURE,  # noqa: F401
+                                 content_mode_catalog, normalize_content_fields,  # noqa: F401
+                                 normalize_content_mode)  # noqa: F401
 from engine import repair
 from engine.memory import fold as fold_memory
 from engine.rejections import Rejections
-from engine.rolls import resolve_roll, roll_dice, signed_roll
+from engine.rolls import resolve_roll, roll_dice, signed_roll  # noqa: F401
 from engine.turn_protocol import check_delta_types, payload_json
 from engine.provider import ProviderConfigError, resolve_provider
 from copy import deepcopy
@@ -47,25 +47,25 @@ from copy import deepcopy
 from engine.journal import inert_fields, journal_from_env, meaningful_changes, refused_fields
 from journal_admin import journal_view
 from engine.state import (
-    DEFAULT_STATE, STATE_NOTE, STATE_NOTE_SETUP, StateUnavailable, _budgeted_dialogue,
-    apply_state, message_event_id,
+    DEFAULT_STATE, STATE_NOTE, STATE_NOTE_SETUP, StateUnavailable, _budgeted_dialogue,  # noqa: F401
+    apply_state, message_event_id,  # noqa: F401
 )
 from engine.turns import (
-    RULES_NOTE, TURN_COMPLETE, NarrationOptions, UnsignedRoll, _engine_command, commit_party_turn,
-    refuse_if_closed,
-    narration_budget, prepare_narration, stage_narration, stream_narration, strip_engine_tag,
-    with_combat_header,
+    RULES_NOTE, TURN_COMPLETE, NarrationOptions, UnsignedRoll, _engine_command, commit_party_turn,  # noqa: F401
+    refuse_if_closed,  # noqa: F401
+    narration_budget, prepare_narration, stage_narration, stream_narration, strip_engine_tag,  # noqa: F401
+    with_combat_header,  # noqa: F401
 )
 
 from party_store import PartyConflict, PartyMissing, PartyStore
-from token_usage import TokenUsage, state_turn_id
+from token_usage import TokenUsage
 
 BASE_DIR = Path(__file__).resolve().parent
 # Версия сборки, а не дата сборки. Рукописная дата здесь один раз уже соврала: код 5.9.8
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.4.34"
+APP_REVISION = "world-alpha7.5.0"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -558,14 +558,10 @@ def _gzip_json(response):
     return response
 
 
-@app.route("/robots.txt")
-def robots_txt():
-    return Response("User-agent: *\nDisallow: /\n", mimetype="text/plain")
-
-
 @app.before_request
 def _require_game_presence():
-    if request.endpoint not in _GAME_ENDPOINTS:
+    # Alpha 7.5.0: у вьюх в web/ endpoint зовётся «chat.api_chat» — сверяем хвост.
+    if (request.endpoint or "").rsplit(".", 1)[-1] not in _GAME_ENDPOINTS:
         return None
     visitor_id = request.cookies.get(PRESENCE_COOKIE, "")
     if not _check_presence(visitor_id)["admitted"]:
@@ -865,45 +861,6 @@ def _leading_system_chars(messages):
             break
         total += len(message["content"])
     return total
-
-
-@app.route("/admin/cache-test")
-def admin_cache_test():
-    headers, refusal = _admin_gate()
-    if refusal is not None:
-        return refusal
-    scenarios = {}
-    for scenario in _cache_test_scenarios():
-        name = scenario["имя"]
-        stream = scenario.get("стрим", False)
-        entry = {"стрим": stream}
-        for label in ("прогрев", "замер"):
-            try:
-                entry[label] = _cache_test_call(scenario[label], stream=stream)
-            except Exception as exc:          # noqa: BLE001 - причину показываем в ответе
-                entry[label] = {"ошибка": f"{type(exc).__name__}: {str(exc)[:300]}"}
-        warm, measured = scenario["прогрев"], scenario["замер"]
-        same = 0
-        while same < min(len(warm), len(measured)) and warm[same] == measured[same]:
-            same += 1
-        common_chars = sum(len(message["content"]) for message in warm[:same])
-        entry["общий_префикс"] = {"сообщений": same, "симв": common_chars,
-                                  "~ток": _rough_tokens(common_chars)}
-        entry["хвост_прогрева_симв"] = sum(len(message["content"]) for message in warm[same:])
-        entry["ведущий_system_симв"] = _leading_system_chars(warm)
-        cached = entry["замер"].get("из_кеша")
-        warm_in = entry["прогрев"].get("вход")
-        if isinstance(cached, int) and isinstance(warm_in, int) and warm_in:
-            # 1.0 — из кеша пришёл весь прогрев; чем меньше, тем раньше оборвался общий префикс.
-            entry["доля_прогрева_в_кеше"] = round(cached / warm_in, 2)
-        scenarios[name] = entry
-    print(f"[cache-test] {json.dumps(scenarios, ensure_ascii=False)}", flush=True)
-    return jsonify({"ok": True, "model": MODEL,
-                    "рассказ": {"stream": True, "temperature": 0.8,
-                                "frequency_penalty": FREQ_PENALTY,
-                                "presence_penalty": PRES_PENALTY,
-                                "reasoning_effort": CHAT_REASONING_EFFORT or None},
-                    "scenarios": scenarios}), 200, headers
 
 
 def _summary_get(sid):
@@ -1425,114 +1382,6 @@ def _save_info(name, path):
         return {"name": name, "saved_at": 0, "size": 0}
 
 
-@app.route("/api/health")
-def api_health():
-    return jsonify({
-        "ok": True,
-        "app_revision": APP_REVISION,
-        "qwen_output_limits": {
-            "summary": QWEN_SUMMARY_LIMIT if _is_yandex_qwen(SUMMARY_MODEL) else None,
-            "state": QWEN_STATE_LIMIT if _is_yandex_qwen(EXTRACT_MODEL) else None,
-            "state_setup": QWEN_STATE_SETUP_LIMIT if _is_yandex_qwen(EXTRACT_MODEL) else None,
-        },
-        "narration_max_tokens": NARRATION_MAX_TOKENS,
-        "inline_state_enabled": INLINE_STATE_ENABLED,
-        "engine_brief": ENGINE_BRIEF,
-        "inline_state_extra_tokens": INLINE_STATE_EXTRA_TOKENS,
-        "presence_limit": PRESENCE_LIMIT,
-        "access_required": bool(ACCESS_CODES),
-        "max_parties_per_owner": MAX_PARTIES_PER_OWNER,
-        "max_saves_per_owner": MAX_SAVES_PER_OWNER,
-        "narration_setup_tokens": NARRATION_SETUP_TOKENS,
-        "narration_retry_tokens": NARRATION_RETRY_TOKENS,
-        "recent_history_chars": RECENT_HISTORY_CHARS,
-        "summary_mode": SUMMARY_MODE,
-        "summary_max_chars": SUMMARY_MAX_CHARS,
-        "summary_input_chars": SUMMARY_INPUT_CHARS,
-        "summary_max_tokens": SUMMARY_MAX_TOKENS,
-        "frequency_penalty": FREQ_PENALTY,
-        "presence_penalty": PRES_PENALTY,
-        "provider": PROVIDER,
-        "model": MODEL,
-        "provider_selected_by": PROVIDER_CONFIG.source,
-        "provider_note": PROVIDER_CONFIG.note or None,
-        "extract_model": EXTRACT_MODEL,
-        "summary_model": SUMMARY_MODEL,
-        "base_url_configured": bool(BASE_URL),
-        "llm_max_concurrent": LLM_MAX_CONCURRENT,
-        "llm_queue_timeout": LLM_QUEUE_TIMEOUT,
-        "llm_timeout": LLM_TIMEOUT,
-        "saves_dir": str(SAVES_DIR),
-        "sessions_cached": len(_SUMMARY_STATE),
-    })
-
-
-@app.route("/api/diag", methods=["GET", "POST"])
-def api_diag():
-    """Диагностика: только администратор, платный ping по явному POST."""
-    password = os.getenv('TOKEN_ADMIN_PASSWORD','')
-    if not password: return Response('Not found',404)
-    auth=request.authorization
-    if not auth or auth.type!='basic' or auth.username!='admin' or not secrets.compare_digest((auth.password or '').encode(),password.encode()):
-        return Response('Authentication required',401,{'WWW-Authenticate':'Basic realm="Diagnostics"'})
-    result = {
-        "provider": PROVIDER,
-        "model": MODEL,
-        "provider_selected_by": PROVIDER_CONFIG.source,
-        "provider_note": PROVIDER_CONFIG.note or None,
-        "extract_model": EXTRACT_MODEL,
-        "summary_model": SUMMARY_MODEL,
-        "narration_reasoning": _REASONING_STATE["fix"] if _REASONING_STATE["fix"] is not None else CHAT_REASONING_EFFORT,
-        "base_url": BASE_URL or "https://api.openai.com/v1",
-        "key_set": bool(API_KEY),
-        "env_file": _ENV_FILE.name if _ENV_FILE else None,
-        "llm_timeout": LLM_TIMEOUT,
-        "saves_dir": str(SAVES_DIR),
-    }
-    if BASE_URL and ("127.0.0.1" in BASE_URL or "localhost" in BASE_URL):
-        result["hint"] = ("base_url указывает на localhost — Ollama видна только с той же "
-                          "машины. На Railway так не работает: нужен облачный провайдер "
-                          "(например https://openrouter.ai/api/v1).")
-    if request.method != "POST": return jsonify(result)
-    try:
-        result["models"] = [m.id for m in client.models.list().data][:60]
-        result["model_present"] = MODEL in result["models"]
-    except Exception as exc:
-        result["models_error"] = _short_error(exc)
-    try:
-        with llm_slot(20) as ok:
-            if not ok:
-                raise RuntimeError("нет свободного слота модели")
-            resp = _paid_completion(
-                model=MODEL, temperature=0, max_tokens=256 if USE_YANDEX else 8,
-                messages=[{"role": "user", "content": "Ответь одним словом: ок"}])
-        result["ping"] = (resp.choices[0].message.content or "").strip()
-        result["ping_ok"] = bool(result["ping"])
-        if not result["ping_ok"]:
-            result["ping_error"] = "Модель вернула пустой ответ."
-    except Exception as exc:
-        result["ping_ok"] = False
-        result["ping_error"] = _short_error(exc)
-        hint = _error_hint(exc)
-        if hint:
-            result["ping_hint"] = hint
-    return jsonify(result)
-
-
-@app.route("/")
-def index():
-    visitor_id, presence = _admit_visitor()
-    if not presence["admitted"]:
-        return _presence_response(render_template("waiting.html", presence=presence), visitor_id, 503)
-    return _presence_response(render_template("index.html", presence=presence), visitor_id)
-
-
-@app.route("/api/presence", methods=["POST"])
-def api_presence():
-    visitor_id, presence = _admit_visitor()
-    return _presence_response(jsonify(presence), visitor_id)
-
-
 def _request_id(value):
     if not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{32}", value):
         raise ValueError("Неверный номер партии или хода.")
@@ -1571,329 +1420,6 @@ def _party_conflict(exc):
 def _party_storage_failure(exc):
     app.logger.error("Ошибка записи партии: %s", type(exc).__name__)
     return jsonify({"error": "Сохранение временно недоступно. Попробуйте ещё раз."}), 503
-
-
-@app.route("/api/parties", methods=["GET", "POST"])
-def api_parties():
-    if request.method == "GET":
-        return _snapshot_response(PARTIES.list(_owner()))
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        return jsonify({"error": "Партия не прочитана."}), 400
-    try:
-        party_id = _request_id(data.get("id"))
-        source = data.get("snapshot")
-        if not isinstance(source, dict):
-            raise ValueError("Партия не прочитана.")
-        state, history = source.get("state"), source.get("messages")
-        if (not isinstance(state, dict) or not isinstance(history, list)
-                or any(not isinstance(m, dict) or m.get("role") not in ("user", "assistant", "system")
-                       or not isinstance(m.get("content"), str) for m in history)):
-            raise ValueError("Сохранение содержит недопустимые данные.")
-        # Режим истории — поле сервера: даже в снимке при создании партии значение
-        # приводится к известному (как в apply_state), а не сохраняется как прислано.
-        # Режим содержания: 18+ в снимке засчитывается только с согласием — записью согласия
-        # (пересохранение) или галочкой из диалога создания (литерал true). Без согласия — обычный.
-        state = {**state, "story_mode": normalize_story_mode(state.get("story_mode")),
-                 **normalize_content_fields(state, accepted=state.get("content_consent") is True)}
-        token = _owner_token() or secrets.token_urlsafe(32)
-        owner = _owner(token)
-        known = {item["id"] for item in PARTIES.list(owner)}
-        if party_id not in known and len(known) >= MAX_PARTIES_PER_OWNER:
-            return jsonify({"error": f"У этого аккаунта уже {MAX_PARTIES_PER_OWNER} партий — "
-                                     f"это предел. Удалите ненужную и повторите."}), 409
-        response = _snapshot_response(PARTIES.create(owner, party_id, state, history, source.get("memory")))
-        if not _owner_token():
-            _set_owner_cookie(response, token)
-        return response
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-
-
-@app.route("/api/parties/<party_id>")
-def api_party(party_id):
-    return _snapshot_response(PARTIES.get(_owner(), party_id))
-
-
-@app.route("/api/parties/<party_id>", methods=["DELETE"])
-def api_party_delete(party_id):
-    """Удалить партию игрока. Ревизия не нужна: удаление не зависит от того, на каком ходу вкладка."""
-    return jsonify(PARTIES.delete(_owner(), party_id))
-
-
-@app.route("/api/parties/<party_id>/discard", methods=["POST"])
-def api_party_discard(party_id):
-    data = request.get_json(silent=True) or {}
-    try:
-        return _snapshot_response(PARTIES.discard(
-            _owner(), party_id, _revision(data), _request_id(data.get("request_id")),
-        ))
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-
-
-@app.route("/api/parties/<party_id>/notes", methods=["POST"])
-def api_party_note(party_id):
-    data = request.get_json(silent=True) or {}
-    if not isinstance(data.get("id"), str) or data.get("action") not in ("read", "delete"):
-        return jsonify({"error": "Не удалось прочитать изменение заметки."}), 400
-    try:
-        return _snapshot_response(PARTIES.note(
-            _owner(), party_id, _revision(data), data["id"], data["action"] == "delete",
-        ))
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-
-
-@app.route("/api/parties/<party_id>/death-mode", methods=["POST"])
-def api_party_death_mode(party_id):
-    data = request.get_json(silent=True) or {}
-    mode = normalize_death_mode(data.get("mode"))
-    if not isinstance(data.get("mode"), str):
-        return jsonify({"error": "Не указан режим смерти."}), 400
-    if mode != data.get("mode"):
-        # Принимаем и русское слово, но отвечаем кодом, чтобы клиент не гадал.
-        pass
-    try:
-        return _snapshot_response(PARTIES.death_mode(_owner(), party_id, _revision(data), mode))
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-
-
-@app.route("/api/parties/<party_id>/story-mode", methods=["POST"])
-def api_party_story_mode(party_id):
-    data = request.get_json(silent=True) or {}
-    if not isinstance(data.get("mode"), str):
-        return jsonify({"error": "Не указан режим истории."}), 400
-    mode = normalize_story_mode(data.get("mode"))
-    try:
-        return _snapshot_response(PARTIES.story_mode(_owner(), party_id, _revision(data), mode))
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-
-
-@app.route("/api/story-modes")
-def api_story_modes():
-    return jsonify({"modes": story_mode_catalog(), "current": "standard"})
-
-
-@app.route("/api/parties/<party_id>/content-mode", methods=["POST"])
-def api_party_content_mode(party_id):
-    data = request.get_json(silent=True) or {}
-    if not isinstance(data.get("mode"), str):
-        return jsonify({"error": "Не указан режим содержания."}), 400
-    mode = normalize_content_mode(data.get("mode"))
-    consent = data.get("consent") is True
-    if mode == MATURE and not consent:
-        return jsonify({"error": CONSENT_REQUIRED, "code": "consent_required"}), 400
-    try:
-        return _snapshot_response(PARTIES.content_mode(_owner(), party_id, _revision(data), mode, consent))
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-
-
-@app.route("/api/content-modes")
-def api_content_modes():
-    return jsonify({"modes": content_mode_catalog(), "disclaimer": DISCLAIMER_TEXT,
-                    "consent_version": CONSENT_VERSION, "current": "standard"})
-
-
-@app.route("/api/parties/<party_id>/death-choice", methods=["POST"])
-def api_party_death_choice(party_id):
-    data = request.get_json(silent=True) or {}
-    choice = normalize_choice(data.get("choice"))
-    if choice is None:
-        return jsonify({"error": "Не указан исход: новая жизнь, откат или конец истории."}), 400
-    try:
-        return _snapshot_response(PARTIES.death_choice(
-            _owner(), party_id, _revision(data), choice,
-        ))
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
-
-
-@app.route("/api/death-choices")
-def api_death_choices():
-    return jsonify({"choices": choice_catalog()})
-
-
-@app.route("/api/death-modes")
-def api_death_modes():
-    return jsonify({"modes": death_mode_catalog(), "current": "standard"})
-
-
-@app.route("/api/roll", methods=["POST"])
-@app.route("/api/roll", methods=["POST"])
-def api_roll():
-    data = request.get_json(silent=True) or {}
-    try:
-        party = None
-        if not isinstance(data, dict):
-            return jsonify({"error": "Ожидается JSON-объект."}), 400
-        if "party_id" in data:
-            party = PARTIES.get(_owner(), _request_id(data["party_id"]))
-            if party["revision"] != _revision(data) or party["draft"]:
-                raise PartyConflict("Партия изменилась или ждёт сохранения хода. Откройте её снова.")
-        state, messages = ((party["state"], party["messages"]) if party else
-                           (data.get("state") or {}, data.get("messages") or []))
-        if not isinstance(state, dict) or not isinstance(messages, list):
-            raise ValueError("Не удалось прочитать состояние проверки.")
-        roll, result = resolve_roll(state, messages, expression=data.get("expr"),
-                                    party=party, roller=roll_dice)
-        result["receipt"] = ROLL_SIGNER.dumps(roll)
-        return jsonify(result)
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-
-
-@app.route("/api/chat", methods=["POST"])
-def api_chat():
-    started_at = perf_counter()
-    data = request.get_json(silent=True) or {}
-    party = None
-    request_id = None
-    owner = _owner()
-    if not isinstance(data,dict): return jsonify({"error":"Ожидается JSON-объект."}),400
-    if "party_id" in data:
-        try:
-            request_id = _request_id(data.get("request_id"))
-            party, staged = PARTIES.turn(owner, _request_id(data["party_id"]), _revision(data), request_id)
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
-        if staged:
-            return Response(staged["reply"]["content"] + TURN_COMPLETE,
-                            mimetype="text/plain; charset=utf-8",
-                            headers={"Cache-Control": "no-store", "X-Turn-Id": request_id})
-        move = data.get("action")
-        if (not isinstance(move, dict) or not isinstance(move.get("content"), str)
-                or not move["content"].strip()):
-            return jsonify({"error": "Действие игрока отсутствует."}), 400
-        action = {"role": "user", "content": move["content"]}
-        if isinstance(move.get("roll_receipt"), str):
-            action["roll_receipt"] = move["roll_receipt"]
-        messages = party["messages"] + [action]
-        game_state = party["state"]
-        refuse_if_closed(game_state)
-    else:
-        if not ALLOW_LEGACY_LLM: return jsonify({"error":"Импортируйте сохранение в приключение перед игрой."}), 403
-        messages = data.get("messages") or []
-        game_state = data.get("state") or DEFAULT_STATE
-    if not isinstance(messages, list) or not messages or any(
-        not isinstance(message, dict) or not isinstance(message.get("content"), str) for message in messages
-    ):
-        return jsonify({"error": "История хода повреждена."}), 400
-    if not isinstance(game_state, dict):
-        game_state = DEFAULT_STATE
-    setup_turn = bool(game_state.get("character_setup_pending")
-                      or not (game_state.get("race") and game_state.get("class")))
-    action = messages[-1]
-    if len(action.get("content", "")) > 8000: return jsonify({"error":"Действие слишком длинное (макс. 8000 символов)."}),400
-    history = messages[:-1]
-    check = active_check(game_state, history)
-    if party and not action.get("roll_receipt"):
-        try:
-            direct = _engine_command(game_state, action.get("content", ""), check)
-            if direct:
-                updated, narration = direct
-                staged = PARTIES.stage(owner, party["id"], party["revision"], request_id, action,
-                                       {"role": "assistant", "content": narration, "_engine_state": updated})
-                return Response(staged["reply"]["content"] + TURN_COMPLETE,
-                                mimetype="text/plain; charset=utf-8",
-                                headers={"Cache-Control": "no-store", "X-Turn-Id": request_id})
-        except ValueError as exc:
-            return jsonify({"error": str(exc), "code": "action_invalid"}), 400
-    if action.get("content") == CANCEL_CHECK_COMMAND:
-        if not check or check.get("kind") != "check":
-            return jsonify({"error": "Нет необязательной проверки для отмены.", "code": "action_invalid"}), 400
-        if party:
-            try:
-                PARTIES.stage(owner, party["id"], party["revision"], request_id, action,
-                              {"role": "assistant", "content": CANCEL_CHECK_REPLY})
-            except PartyConflict as exc:
-                return _party_conflict(exc)
-            except sqlite3.Error as exc:
-                return _party_storage_failure(exc)
-        return Response(CANCEL_CHECK_REPLY + TURN_COMPLETE, mimetype="text/plain; charset=utf-8",
-                        headers={"Cache-Control": "no-store", "X-Turn-Id": request_id or uuid4().hex})
-    if action.get("content", "").strip() == SKIP_CHECK_COMMAND:
-        if not skippable_check(check, game_state):
-            return jsonify({"error": SKIP_CHECK_ERROR, "code": "action_invalid"}), 400
-        # Проверка пропущена без броска: карточку снимаем, исход решит рассказ.
-        check = None
-        game_state = {**game_state, "pending_check": None}
-    try:
-        result = _signed_roll(action, game_state, history, party=party)
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 409
-    if party and result:
-        action["roll"] = result
-        action["content"] = f"[[БРОСОК]] {result['expr']} = {result['total']}."
-        action.pop("roll_receipt", None)
-    token_diag = {}
-    try:
-        messages, inline_enabled = prepare_narration(
-            messages, game_state, action, check, result, setup_turn=setup_turn,
-            party=party, inline_state_enabled=INLINE_STATE_ENABLED and not ENGINE_BRIEF, token_diag=token_diag,
-        )
-    except UnsignedRoll as exc:
-        return jsonify({"error": str(exc)}), 409
-    except ValueError as exc:
-        return jsonify({"error": str(exc), "code": "action_invalid"}), 400
-    turn_id = request_id or uuid4().hex
-    sheet_diag = _sheet_diag_text(token_diag)
-    if sheet_diag:
-        print(f"[sheet] {turn_id[:8]} mode={token_diag.get('mode')} {sheet_diag}", flush=True)
-    session_id = _header_token("X-Session-Id", 64)
-    full_dialogue = _dialogue_messages(messages)
-    messages = _messages_with_memory(
-        messages, session_id, character_setup=setup_turn,
-        party_id=party["id"] if party else None,
-    )
-
-    if inline_enabled:
-        messages[0]["content"] += "\nПосле обычного видимого ответа обязательно добавь блок [[STATE_DELTA]]…[[/STATE_DELTA]] согласно протоколу. Это не часть видимой карточки. Не превышай обычную длину повествования; оставь место для JSON."
-    probe_summary = PARTIES.summary(party["id"]) if party else _summary_get(session_id)
-    try:
-        _prefix_probe(
-            messages, party["id"] if party else (session_id or "без-сессии"),
-            folded=probe_summary["folded"], start=_history_start(full_dialogue, probe_summary["folded"]),
-            mode=token_diag.get("mode"), setup=setup_turn,
-        )
-    except Exception as exc:                # noqa: BLE001 - зонд не должен ломать ход
-        app.logger.warning("Зонд префикса: %s", type(exc).__name__)
-    visitor_id = request.cookies.get(PRESENCE_COOKIE, "")
-    narration_limit = NARRATION_SETUP_TOKENS if setup_turn else narration_budget(str(action.get("content", "")), NARRATION_MAX_TOKENS)
-    if inline_enabled:
-        from engine.token_policy import budget
-        # Alpha 7.4.32: липкий режим правил не растягивает ответ — потолок длины по намерению хода.
-        narration_limit = budget(token_diag.get("intent") or token_diag.get("mode"), narration_limit) + INLINE_STATE_EXTRA_TOKENS
-    inline_data = {"delta": None}
-
-    options = NarrationOptions(
-        model=MODEL, setup_tokens=NARRATION_SETUP_TOKENS, retry_tokens=NARRATION_RETRY_TOKENS,
-        inline_extra_tokens=INLINE_STATE_EXTRA_TOKENS, reasoning_effort=CHAT_REASONING_EFFORT,
-        retry_effort=NARRATION_RETRY_EFFORT, queue_timeout=LLM_QUEUE_TIMEOUT,
-    )
-    chunks = stream_narration(
-        messages, started_at=started_at, turn_id=turn_id, visitor_id=visitor_id, setup_turn=setup_turn,
-        server_party=bool(party), inline_enabled=inline_enabled, narration_limit=narration_limit,
-        inline_data=inline_data, options=options, semaphore=LLM_SEM, check_presence=_check_presence,
-        finish_presence=_finish_chat_presence, start_completion=_start_completion, start_stream=_start_stream,
-        record_usage=lambda *a, **kw: TOKEN_USAGE.record(
-            *a, **kw, scene_type="setup" if setup_turn else (token_diag.get("intent") or token_diag.get("mode")), sheet_diag=sheet_diag),
-        reasoning_state=_REASONING_STATE, logger=app.logger,
-        error_hint=_error_hint, short_error=_short_error,
-    )
-    chunks = with_combat_header(chunks, game_state)
-    staged = stage_narration(
-        chunks, party=party, parties=PARTIES, owner=owner, request_id=request_id, action=action,
-        inline_data=inline_data, logger=app.logger,
-    )
-    return Response(
-        stream_with_context(staged),
-        mimetype="text/plain; charset=utf-8",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "X-Turn-Id": turn_id},
-    )
 
 
 def _commit_party_turn(data):
@@ -1951,161 +1477,23 @@ def _turn_payload(saved, revision, count, *, base_state=None, state_base=None):
     return saved
 
 
-@app.route("/api/state", methods=["POST"])
-def api_state():
-    data = request.get_json(silent=True) or {}
-    if not isinstance(data,dict): return jsonify({"error":"Ожидается JSON-объект."}),400
-    if "party_id" in data:
-        try:
-            return _commit_party_turn(data)
-        except StateUnavailable as exc:
-            return jsonify({"error": str(exc)}), 503
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 409
-    if not ALLOW_LEGACY_LLM: return jsonify({"error":"Требуется серверное приключение."}), 403
-    messages = data.get("messages") or []
-    state = data.get("state") or DEFAULT_STATE
-    if (not isinstance(state, dict) or not isinstance(messages, list) or not messages
-            or any(not isinstance(message, dict) or not isinstance(message.get("content"), str)
-                   for message in messages)):
-        return jsonify({"error": "История хода или лист повреждены."}), 400
-    turn_id = state_turn_id(request.headers.get("X-Turn-Id"))
-    last = messages[-1]
-    if not isinstance(last, dict) or last.get("role") != "assistant":
-        return jsonify({"error": "У хода отсутствует завершённый ответ мастера."}), 400
-    last_id = message_event_id(last, len(messages) - 1)
-    if state.get("last_state_event_id") == last_id:
-        return jsonify(state)
-    try:
-        action = messages[-2] if len(messages) > 1 and messages[-2].get("role") == "user" else None
-        result = _signed_roll(action, state, messages[:-2])
-        updated = extract_state(messages, state, turn_id, result)
-    except StateUnavailable as exc:
-        return jsonify({"error": str(exc)}), 503
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 409
-    _schedule_summary(messages, _header_token("X-Session-Id", 64), turn_id)
-    return jsonify(updated)
+# ─── Маршруты в blueprints (Alpha 7.5.0) ───────────────────────────────────────
+# Тело вьюх живёт в web/: служебный слой (доступ, присутствие, память, извлечение
+# состояния, файлы) остался здесь. Вьюха читает настройки и подменяемые функции
+# через web._host.host(): под pytest app.py грузится под разными именами, и патч
+# app.X должен попадать в тот же модуль, что и запрос.
+from web import admin as web_admin, chat as web_chat, pages as web_pages
+from web import parties as web_parties, saves as web_saves
+from web._host import bind as _bind_host
 
+for _web in (web_pages, web_admin, web_parties, web_chat, web_saves):
+    app.register_blueprint(_web.bp)
+_bind_host(app, globals())
 
-@app.route("/api/saves")
-def api_saves_list():
-    """Список сохранений игрока: имя, время записи, размер. Новые сверху."""
-    saves = _collect_saves(_client_id())
-    if _owner():
-        saves.update(_collect_saves(_owner(), shared_saves=False))
-    items = [_save_info(name, path) for name, path in saves.items()]
-    items.sort(key=lambda x: x["saved_at"], reverse=True)
-    return jsonify(items)
-
-
-@app.route("/api/save", methods=["POST"])
-def api_save():
-    data = request.get_json(silent=True) or {}
-    if not isinstance(data,dict): return jsonify({"error":"Ожидается JSON-объект."}),400
-    name = _safe_name(data.get("name")) or "default"
-    party = None
-    if "party_id" in data:
-        try:
-            party = PARTIES.get(_owner(), _request_id(data["party_id"]))
-            if party["revision"] != _revision(data) or party["draft"]:
-                raise PartyConflict("Партия изменилась или ждёт сохранения хода. Откройте её снова.")
-        except ValueError as exc:
-            return jsonify({"error": str(exc)}), 400
-    scope = _owner() or _client_id()
-    path = _save_path(scope, name)
-    if not path.exists() and len(_collect_saves(scope, shared_saves=False)) >= MAX_SAVES_PER_OWNER:
-        return jsonify({"error": f"Достигнут предел сохранений ({MAX_SAVES_PER_OWNER}). "
-                                 f"Удалите ненужное и повторите."}), 409
-    payload = {"schema_version": 3, "messages": data.get("messages") or [],
-               "state": data.get("state") or DEFAULT_STATE}
-    if party:
-        payload.update(messages=party["messages"], state=party["state"], memory=party["memory"])
-    serialized = json.dumps(payload, ensure_ascii=False, indent=2)
-    # Backup previous file before replacing; atomic replace avoids partial JSON on crash.
-    if path.exists():
-        backup = _save_backup(path)
-        try:
-            backup.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
-        except OSError:
-            pass
-    fd, temp_name = tempfile.mkstemp(prefix=f".{path.stem}-", suffix=".tmp", dir=SAVES_DIR)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(serialized)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temp_name, path)
-    finally:
-        if os.path.exists(temp_name):
-            os.unlink(temp_name)
-    return jsonify({"ok": True, "name": name, "saved_at": path.stat().st_mtime})
-
-
-@app.route("/api/save/rename", methods=["POST"])
-def api_save_rename():
-    data = request.get_json(silent=True) or {}
-    old = _safe_name(data.get("name"))
-    new = _safe_name(data.get("new_name"))
-    if not old or not new:
-        return jsonify({"ok": False, "error": "нужны name и new_name"}), 400
-    if old == new:
-        return jsonify({"ok": True, "name": new})
-
-    cid = _client_id()
-    src = next((p for p in _save_candidates(cid, old) if p.exists()), None)
-    if src is None:
-        return jsonify({"ok": False, "error": "сохранение не найдено"}), 404
-
-    dst = _save_path(_owner() or cid, new)
-    if dst.exists():
-        return jsonify({"ok": False, "error": "сохранение с таким именем уже есть"}), 409
-    try:
-        os.replace(src, dst)          # время записи при переименовании сохраняется
-        src_bak = _save_backup(src)
-        if src_bak.exists():
-            os.replace(src_bak, _save_backup(dst))
-    except OSError as exc:
-        return jsonify({"ok": False, "error": str(exc)[:200]}), 500
-    return jsonify({"ok": True, "name": new})
-
-
-@app.route("/api/save/delete", methods=["POST"])
-def api_save_delete():
-    data = request.get_json(silent=True) or {}
-    name = _safe_name(data.get("name"))
-    if not name:
-        return jsonify({"ok": False, "error": "нужно name"}), 400
-
-    cid = _client_id()
-    removed = []
-    path = next((candidate for candidate in _save_candidates(cid, name) if candidate.exists()), None)
-    if path:
-        for f in (path, _save_backup(path)):
-            if f.exists():
-                try:
-                    f.unlink()
-                except OSError as exc:
-                    return jsonify({"ok": False, "error": str(exc)[:200]}), 500
-                removed.append(f.name)
-    if not removed:
-        return jsonify({"ok": False, "error": "сохранение не найдено"}), 404
-    return jsonify({"ok": True, "name": name, "removed": removed})
-
-
-@app.route("/api/load/<name>")
-def api_load(name):
-    name = _safe_name(name)
-    path = next((p for p in _save_candidates(_client_id(), name) if p.exists()), None)
-    if path is None:
-        return jsonify({"error": "not found"}), 404
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return jsonify({"error": "save file is corrupted"}), 500
-    if isinstance(data, list):
-        data = {"messages": data, "state": DEFAULT_STATE}
-    return jsonify(data)
+# Тесты зовут маршруты как функции модуля: self.m.api_chat(), self.m.api_state(),
+# self.m.api_diag(). Остальные имена живут только в blueprints.
+from web.chat import api_chat, api_state  # noqa: F401
+from web.pages import api_diag  # noqa: F401
 
 
 if __name__ == "__main__":

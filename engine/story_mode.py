@@ -71,10 +71,6 @@ def is_free(value):
     return mode_of(value) == FREE
 
 
-def is_light(value):
-    return mode_of(value) == LIGHT
-
-
 def skippable(kind, mode):
     """Можно ли отказаться от ожидающей проверки этого вида без броска.
 

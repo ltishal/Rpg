@@ -10,7 +10,7 @@
 состояние без охраны, и отдаёт список. Решает человек или reviewer.py.
 
     python -m tools.agent.invariants --list
-    python -m tools.agent.invariants --diff alpha600-entity-death.patch
+    python -m tools.agent.invariants --diff changes.patch
     python -m tools.agent.invariants --diff x.patch --json
 """
 import argparse

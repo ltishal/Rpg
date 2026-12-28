@@ -82,7 +82,7 @@ tests/test_agent_tools.py — тесты на сами инструменты (1
 
 Разбор патча с мутационной проверкой:
 
-    python3 -m tools.agent.run --diff alpha600-entity-death.patch \
+    python3 -m tools.agent.run --diff changes.patch \
         --tests tests/test_alpha600_entity_death.py --out report.json
 
 Что покажет на этом патче: сканер — чисто, мутации — 5 из 5 KILLED.

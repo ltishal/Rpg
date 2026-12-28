@@ -9,7 +9,7 @@ TERMINAL_LIFE в добавленных строках. Это не «вообщ
 проверка конкретных обещаний патча: entity_terminal/TERMINAL_LIFE (INV-1/INV-2)
 и evidence_ok (INV-6; --invariant INV-6 — только он).
 
-    python -m tools.agent.mutate --diff alpha600-entity-death.patch \
+    python -m tools.agent.mutate --diff changes.patch \
         --tests tests/test_alpha600_entity_death.py
 
 Исход:
