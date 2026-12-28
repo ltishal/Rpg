@@ -3,7 +3,7 @@
 # Что делает (как обещал tools/agent/README.md с alpha 6.0.0, но в дереве файла
 # не было до 6.3.6):
 #   1. ставит зависимости;
-#   2. снимает git diff PR с базой (engine/, campaign.py, app.py);
+#   2. снимает git diff PR с базой (engine/, campaign.py, app.py, web/);
 #   3. гоняет tools.agent.run: скан инвариантов, мутации по всему каталогу tests
 #      (не по одному жёстко прописанному файлу), отчёт report.json;
 #   4. кладёт report.json в артефакты и печатает отчёт в шапку задачи (Step Summary);
@@ -21,6 +21,7 @@ on:
       - "engine/**"
       - "campaign.py"
       - "app.py"
+      - "web/**"
 
 permissions:
   contents: read
@@ -56,7 +57,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           git fetch --no-tags --quiet origin "$BASE_SHA" || true
-          git diff --no-color --unified=3 "$BASE_SHA"...HEAD -- engine campaign.py app.py > pr.diff
+          git diff --no-color --unified=3 "$BASE_SHA"...HEAD -- engine campaign.py app.py web > pr.diff
           wc -l pr.diff
           test -s pr.diff
 

@@ -1174,13 +1174,12 @@ def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, p
     return merged
 
 
-def apply_state(messages, current_state, turn_id=None, result=None, *, inline_delta=None, fetch_delta,
-                rejected=None):
-    current = dict(DEFAULT_STATE)
-    if isinstance(current_state, dict):
-        current.update(deepcopy(current_state))
-    # Старые сохранения: мирный NPC с классом normal из alpha ≤ 6.3.0 — в civilian.
-    migrate_legacy_peaceful(current.get("world_entities"))
+def _precheck_command_turn(current, messages):
+    """Команда отмены/пропуска проверки обрабатывается до всякого обращения к модели.
+
+    Возвращает (состояние, пора ли возвращать ответ): отмена проверки закрывает ход сразу,
+    пропуск — только снимает pending_check, дальше идёт обычный разбор ответа.
+    """
     if (len(messages) >= 2 and messages[-2].get("role") == "user"
             and messages[-2].get("content") == CANCEL_CHECK_COMMAND
             and messages[-1].get("content") == CANCEL_CHECK_REPLY):
@@ -1196,6 +1195,260 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
         if not skippable_check(skipped, current):
             raise ValueError("Эту проверку нельзя пропустить без броска.")
         current = {**current, "pending_check": None}
+    return current, False
+
+
+def _apply_ability_changes(current, new_state, next_check, resolved_check, rest, new_character,
+                           latest, previous_check):
+    """Умения: трата заряда, отдых, подмена описаний модели. Возвращает нормализованный rest."""
+    ability_event = new_state.pop("ability_event", None)
+    used_ability = (ability_event.get("name") if isinstance(ability_event, dict)
+                    and grounded_event(ability_event.get("evidence"), latest) else "")
+    if resolved_check.get("kind") == "damage" and resolved_check.get("ability") == "Дыхание дракона":
+        used_ability = "Дыхание дракона"
+    if (next_check and next_check != previous_check and next_check.get("kind") == "heal"
+            and next_check.get("ability") == "Второе дыхание"):
+        used_ability = "Второе дыхание"
+        next_check["charge_spent"] = True
+        if "воин" in str(current.get("class", "")).casefold() and not new_character:
+            next_check["expr"] = f"1d10+{current.get('level', 1)}"
+    elif resolved_check.get("kind") == "heal" and resolved_check.get("ability") == "Второе дыхание":
+        used_ability = "" if resolved_check.get("charge_spent") else "Второе дыхание"
+    if "abilities" in new_state:
+        new_state["abilities"] = normalize_abilities(new_state["abilities"])
+        for entry in new_state["abilities"]:
+            data = entry.pop("mechanics", None)
+            if isinstance(data, dict) and (mechanics := safe_ability({**data, "name": entry["name"]}, power=max(1,min(20,current.get("level",1))))):
+                entry["mechanics"] = mechanics
+    if not new_character:
+        rest = rest if rest in ("short_rest", "long_rest") else ""
+        used_ability = used_ability if isinstance(used_ability, str) else ""
+        before_abilities = current.get("abilities") or []
+        changed_abilities = new_state.get("abilities")
+        if isinstance(changed_abilities, list):
+            existing = {_item_name(entry): entry for entry in before_abilities if isinstance(entry, dict)}
+            for entry in changed_abilities:
+                if not isinstance(entry, dict):
+                    continue
+                previous = existing.get(_item_name(entry))
+                if previous:
+                    for field in ("uses_left", "uses_max", "recharge"):
+                        entry.pop(field, None)
+        abilities, spent = apply_ability_event(before_abilities, used_ability, rest)
+        if used_ability and not spent:
+            raise StateUnavailable(f"Умение «{used_ability}» сейчас недоступно.")
+        current["abilities"] = abilities
+        if rest == "long_rest" and type(current.get("max_mana")) is int:
+            current["mana"] = current["max_mana"]
+    return rest
+
+
+def _protect_quest_and_letter_items(new_state, current, new_character, action, latest, entities,
+                                     campaign_scene, campaign_facts, fact_updates):
+    """Предметы заданий и запечатанное письмо: правки модели их не трогают.
+
+    Возвращает (transfers, letter_transfer, letter_log, fact_updates).
+    """
+    transfers = new_state.pop("item_transfers", None)
+    letter_log = []
+    letter_transfer = None
+    if not new_character:
+        items = _inventory_with_ids(current.get("inventory"))
+        managed_items = active_quest_items(current.get("quests") or [])
+        managed_ids = {item["id"] for item in items if world_key(item.get("name")) in managed_items}
+
+        def quest_item(item):
+            return (world_key(item.get("name") if isinstance(item, dict) else item) in managed_items
+                    or (isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"] in managed_ids))
+
+        for field in ("inventory", "inventory_remove"):
+            if isinstance(new_state.get(field), list):
+                new_state[field] = [item for item in new_state[field] if not quest_item(item)]
+        letter_ids = {item["id"] for item in items if SEALED_LETTER.search(_item_name(item)) and not quest_item(item)}
+        transfers = transfers if isinstance(transfers, list) else []
+        transfers = [event for event in transfers if not quest_item(event)]
+        proposed_letter = any(isinstance(event, dict) and isinstance(event.get("id"), str)
+                              and event["id"] in letter_ids for event in transfers)
+        protect_letter = letter_ids and (LETTER_HANDOFF.search(action) or proposed_letter)
+        if protect_letter:
+            letter_transfer = narrated_letter_transfer([item for item in items if not quest_item(item)], action, latest,
+                                                      entities, campaign_scene.get("location"))
+            transfers = [event for event in transfers if not isinstance(event, dict)
+                         or not isinstance(event.get("id"), str) or event["id"] not in letter_ids]
+            if letter_transfer:
+                transfers.append(letter_transfer)
+            else:
+                letter_log.append("Отклонено: передача письма не подтверждена. Уточните получателя.")
+            for field in ("inventory", "inventory_remove"):
+                if isinstance(new_state.get(field), list):
+                    new_state[field] = [item for item in new_state[field]
+                                        if not SEALED_LETTER.search(_item_name(item))
+                                        and not (isinstance(item, dict) and isinstance(item.get("id"), str)
+                                                 and item["id"] in letter_ids)]
+            if isinstance(fact_updates, list):
+                letter_facts = {fact["id"] for fact in campaign_facts if SEALED_LETTER.search(fact.get("subject", ""))}
+                fact_updates = [patch for patch in fact_updates if not isinstance(patch, dict) or not (
+                    isinstance(patch.get("subject"), str) and SEALED_LETTER.search(patch["subject"])
+                    or isinstance(patch.get("id"), str) and patch["id"].casefold() in letter_facts)]
+    return transfers, letter_transfer, letter_log, fact_updates
+
+
+def _apply_ammo_edits(new_state, current, resolved_ammo, shot_weapon, next_check, latest, transfers):
+    """Выстрел: движок уже списал патрон, правки модели про патроны выбрасываем."""
+    owned_ammo = resolved_ammo or (shot_weapon or {}).get("ammo")
+    ammo_log = []
+    if resolved_ammo or (shot_weapon and not next_check and not ROLL_COMMAND.search(latest) and SHOT_EVENT.search(latest)
+                         and not re.search(r"\bне\s+(?:стреляешь|выпускаешь|выстреливаешь)\b", latest, re.I)):
+        ammo_log.append(consume_ammo(current, owned_ammo))
+    if owned_ammo and ammo_log:
+        # Движок уже списал патрон — правку модели выбрасываем, иначе выстрел съест два.
+        # Если движок НЕ списывал (выстрел без готовой проверки), правка модели остаётся:
+        # иначе проза говорит «стрела ушла», а в инвентаре всё ещё пять.
+        for field in ("inventory", "inventory_remove"):
+            if isinstance(new_state.get(field), list):
+                new_state[field] = [item for item in new_state[field] if ammo_kind(item) != owned_ammo]
+        if isinstance(transfers, list):
+            ammo_ids = {item.get("id") for item in current.get("inventory", [])
+                        if isinstance(item, dict) and ammo_kind(item) == owned_ammo}
+            transfers = [item for item in transfers if ammo_kind(item) != owned_ammo
+                         and (not isinstance(item, dict) or item.get("id") not in ammo_ids)]
+    return transfers, ammo_log
+
+
+def _ground_resource_edits(new_state, current, latest, new_character):
+    """Покупки, продажи, кошелёк и инвентарь: что не подтверждено репликой — отсеиваем.
+
+    Возвращает resource_events (оттуда берётся wallet для settle_rewards).
+    """
+    resources = new_state.pop("resource_events", {})
+    resources = resources if isinstance(resources, dict) else {}
+    if not new_character:
+        inventory_evidence = resources.get("inventory")
+        wallet_evidence = resources.get("wallet")
+        cancelled = PURCHASE_CANCELLED.search(latest) and any(
+            isinstance(value, str) and re.search(r"покуп|прод|па[её]к|серебрян|золот|медн|цен|плат", value, re.I)
+            for value in (inventory_evidence, wallet_evidence))
+        if cancelled:
+            for field in ("inventory", "inventory_remove", *COINS):
+                new_state.pop(field, None)
+        else:
+            # Поле resource_events больше не обязательно и больше не решает всё за нас.
+            # Раньше его отсутствие стирало ЛЮБЫЕ изменения инвентаря и кошелька — вместе
+            # с патронами, израсходованными движком, и с наградой, которую проза уже
+            # объявила. Теперь правило читает саму реплику: новый предмет принимается,
+            # только если он назван и передан герою, а списание — если предмет упомянут.
+            proposed = new_state.get("inventory")
+            if isinstance(proposed, list):
+                owned = {_item_name(item) for item in current.get("inventory") or []}
+                kept = [item for item in proposed
+                        if _item_name(item) and (_item_name(item) in owned
+                                                 or item_handoff(_item_name(item), latest, inventory_evidence))]
+                if kept:
+                    new_state["inventory"] = kept
+                else:
+                    new_state.pop("inventory", None)
+            removals = new_state.get("inventory_remove")
+            if isinstance(removals, list):
+                kept = [item for item in removals
+                        if _item_name(item) and (mentions_item(_item_name(item), latest)
+                                                 or grounded_event(inventory_evidence, latest))]
+                if kept:
+                    new_state["inventory_remove"] = kept
+                else:
+                    new_state.pop("inventory_remove", None)
+            for coin in COINS:
+                if coin in new_state and not coin_change_grounded(
+                        coin, current.get(coin, 0), new_state[coin], latest, wallet_evidence):
+                    new_state.pop(coin, None)
+    return resources
+
+
+def _apply_inventory_removals(current, new_state, history, action, latest, new_character,
+                              resolved_previous, result, rejected):
+    """Расход предметов по прозе: зелья, паёк, факел, вставленный жетон, письмо, долг."""
+    inventory = current.get("inventory")
+    if isinstance(inventory, list):
+        removals = new_state.get("inventory_remove")
+        removals = removals if isinstance(removals, list) else []
+        if not new_character:
+            # Зелье, паёк, факел: проза уже израсходовала предмет — списываем,
+            # даже если модель не прислала inventory_remove. Только когда предмет
+            # ещё не в списке списаний, иначе одна порция съест две.
+            for entry in consumed_items(inventory, latest, action):
+                if not any(_item_name(row) == _item_name(entry) for row in removals if isinstance(row, dict)):
+                    removals = [*removals, entry]
+        installation = history[-1].get("content", "") if resolved_previous and result.get("success") and history else action
+        pin = installed_pin(inventory, installation, latest) if not new_character else None
+        if pin:
+            pin_id = pin.get("id") if isinstance(pin, dict) else None
+            removals = [item for item in removals if not isinstance(item, dict) or not (
+                PIN.search(_item_name(item)) or pin_id and item.get("id") == pin_id)]
+            removals.append({"name": _item_name(pin), "id": pin_id, "quantity": 1})
+            if isinstance(new_state.get("inventory"), list):
+                new_state["inventory"] = [item for item in new_state["inventory"] if not PIN.search(_item_name(item))]
+        current["inventory"] = _remove_inventory_items(inventory, removals, rejected=rejected)
+        proposed_items = new_state.get("inventory")
+        proposed_items = proposed_items if isinstance(proposed_items, list) else []
+        if not new_character and receives_sealed_letter(action, latest) and not any(
+                SEALED_LETTER.search(_item_name(item))
+                for item in [*current["inventory"], *proposed_items]):
+            current["inventory"].extend(_inventory_with_ids(["Запечатанное письмо"]))
+        loan = narrated_loan(action, latest) if not new_character else ""
+        if loan and not any(_item_name(item) == _item_name(loan)
+                            for item in [*current["inventory"], *proposed_items]):
+            current["inventory"].extend(_inventory_with_ids([loan]))
+
+
+
+def _merge_proposed_state(current, new_state, next_check, letter_rejected, rejected, reward_outcomes):
+    """Слияние предложенных моделью полей с состоянием: что разрешено, что отсеяно.
+
+    Возвращает (merged, dropped, old_quests, reward_outcomes).
+    """
+    merged = dict(current)
+    merged["pending_check"] = next_check
+    dropped = set()
+    for k, v in new_state.items():
+        if v is None or k in {"inventory_remove", "level_upgrade", "level_history", "hp_delta",
+                              "hp_event", "quests", "quest_xp_awards", "quest_xp_paid_ids",
+                              "xp_event_ids", "last_state_event_id"}:
+            continue
+        # Серверные поля и незнакомые ключи не переносятся: лист — не место,
+        # куда рассказ пишет что угодно. Раньше «bogus» оседал в состоянии,
+        # а «down» убивал живого героя.
+        # Разрешено то, что уже есть в листе, плюс поля протокола: иначе
+        # отсечение мусора задевало бы настоящие поля вроде agenda.
+        if k in SERVER_OWNED or (k not in KNOWN_FIELDS and k not in current):
+            dropped.add(k)
+            continue
+        merged[k] = v
+    if isinstance(current.get("stats"), dict) and isinstance(new_state.get("stats"), dict):
+        merged["stats"] = {**current["stats"], **new_state["stats"]}
+    old_quests = current.get("quests")
+    old_quests = old_quests if isinstance(old_quests, list) else []
+    quest_changes = new_state.get("quests")
+    if letter_rejected:
+        # Quest progress and rewards cannot depend on a transfer the server rejected.
+        merged["quests"] = old_quests
+        reward_outcomes = None
+    else:
+        merged["quests"] = merge_quests(
+            old_quests, quest_changes if isinstance(quest_changes, list) else [], rejected=rejected,
+        )
+    _merge_array_fields(current, new_state, merged)
+    return merged, dropped, old_quests, reward_outcomes
+
+
+def apply_state(messages, current_state, turn_id=None, result=None, *, inline_delta=None, fetch_delta,
+                rejected=None):
+    current = dict(DEFAULT_STATE)
+    if isinstance(current_state, dict):
+        current.update(deepcopy(current_state))
+    # Старые сохранения: мирный NPC с классом normal из alpha ≤ 6.3.0 — в civilian.
+    migrate_legacy_peaceful(current.get("world_entities"))
+    current, command_turn = _precheck_command_turn(current, messages)
+    if command_turn:
+        return current
     current["abilities"] = normalize_abilities(current.get("abilities"))
     # Режим истории читается с листа каждым ходом: битое сохранённое значение приводим к виду.
     current["story_mode"] = normalize_story_mode(current.get("story_mode"))
@@ -1285,105 +1538,13 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
         new_character, grounded)
     new_state["scene"] = campaign_scene
     new_state["facts"] = campaign_facts
-    ability_event = new_state.pop("ability_event", None)
-    used_ability = (ability_event.get("name") if isinstance(ability_event, dict)
-                    and grounded_event(ability_event.get("evidence"), latest) else "")
-    if resolved_check.get("kind") == "damage" and resolved_check.get("ability") == "Дыхание дракона":
-        used_ability = "Дыхание дракона"
-    if (next_check and next_check != previous_check and next_check.get("kind") == "heal"
-            and next_check.get("ability") == "Второе дыхание"):
-        used_ability = "Второе дыхание"
-        next_check["charge_spent"] = True
-        if "воин" in str(current.get("class", "")).casefold() and not new_character:
-            next_check["expr"] = f"1d10+{current.get('level', 1)}"
-    elif resolved_check.get("kind") == "heal" and resolved_check.get("ability") == "Второе дыхание":
-        used_ability = "" if resolved_check.get("charge_spent") else "Второе дыхание"
-    if "abilities" in new_state:
-        new_state["abilities"] = normalize_abilities(new_state["abilities"])
-        for entry in new_state["abilities"]:
-            data = entry.pop("mechanics", None)
-            if isinstance(data, dict) and (mechanics := safe_ability({**data, "name": entry["name"]}, power=max(1,min(20,current.get("level",1))))):
-                entry["mechanics"] = mechanics
-    if not new_character:
-        rest = rest if rest in ("short_rest", "long_rest") else ""
-        used_ability = used_ability if isinstance(used_ability, str) else ""
-        before_abilities = current.get("abilities") or []
-        changed_abilities = new_state.get("abilities")
-        if isinstance(changed_abilities, list):
-            existing = {_item_name(entry): entry for entry in before_abilities if isinstance(entry, dict)}
-            for entry in changed_abilities:
-                if not isinstance(entry, dict):
-                    continue
-                previous = existing.get(_item_name(entry))
-                if previous:
-                    for field in ("uses_left", "uses_max", "recharge"):
-                        entry.pop(field, None)
-        abilities, spent = apply_ability_event(before_abilities, used_ability, rest)
-        if used_ability and not spent:
-            raise StateUnavailable(f"Умение «{used_ability}» сейчас недоступно.")
-        current["abilities"] = abilities
-        if rest == "long_rest" and type(current.get("max_mana")) is int:
-            current["mana"] = current["max_mana"]
+    rest = _apply_ability_changes(current, new_state, next_check, resolved_check, rest, new_character,
+                                  latest, previous_check)
 
-    transfers = new_state.pop("item_transfers", None)
-    letter_log = []
-    letter_transfer = None
-    if not new_character:
-        items = _inventory_with_ids(current.get("inventory"))
-        managed_items = active_quest_items(current.get("quests") or [])
-        managed_ids = {item["id"] for item in items if world_key(item.get("name")) in managed_items}
-
-        def quest_item(item):
-            return (world_key(item.get("name") if isinstance(item, dict) else item) in managed_items
-                    or (isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"] in managed_ids))
-
-        for field in ("inventory", "inventory_remove"):
-            if isinstance(new_state.get(field), list):
-                new_state[field] = [item for item in new_state[field] if not quest_item(item)]
-        letter_ids = {item["id"] for item in items if SEALED_LETTER.search(_item_name(item)) and not quest_item(item)}
-        transfers = transfers if isinstance(transfers, list) else []
-        transfers = [event for event in transfers if not quest_item(event)]
-        proposed_letter = any(isinstance(event, dict) and isinstance(event.get("id"), str)
-                              and event["id"] in letter_ids for event in transfers)
-        protect_letter = letter_ids and (LETTER_HANDOFF.search(action) or proposed_letter)
-        if protect_letter:
-            letter_transfer = narrated_letter_transfer([item for item in items if not quest_item(item)], action, latest,
-                                                      entities, campaign_scene.get("location"))
-            transfers = [event for event in transfers if not isinstance(event, dict)
-                         or not isinstance(event.get("id"), str) or event["id"] not in letter_ids]
-            if letter_transfer:
-                transfers.append(letter_transfer)
-            else:
-                letter_log.append("Отклонено: передача письма не подтверждена. Уточните получателя.")
-            for field in ("inventory", "inventory_remove"):
-                if isinstance(new_state.get(field), list):
-                    new_state[field] = [item for item in new_state[field]
-                                        if not SEALED_LETTER.search(_item_name(item))
-                                        and not (isinstance(item, dict) and isinstance(item.get("id"), str)
-                                                 and item["id"] in letter_ids)]
-            if isinstance(fact_updates, list):
-                letter_facts = {fact["id"] for fact in campaign_facts if SEALED_LETTER.search(fact.get("subject", ""))}
-                fact_updates = [patch for patch in fact_updates if not isinstance(patch, dict) or not (
-                    isinstance(patch.get("subject"), str) and SEALED_LETTER.search(patch["subject"])
-                    or isinstance(patch.get("id"), str) and patch["id"].casefold() in letter_facts)]
+    transfers, letter_transfer, letter_log, fact_updates = _protect_quest_and_letter_items(
+        new_state, current, new_character, action, latest, entities, campaign_scene, campaign_facts, fact_updates)
     new_state["facts"] = merge_facts(new_state["facts"], fact_updates, rejected=rejected)
-    owned_ammo = resolved_ammo or (shot_weapon or {}).get("ammo")
-    ammo_log = []
-    if resolved_ammo or (shot_weapon and not next_check and not ROLL_COMMAND.search(latest) and SHOT_EVENT.search(latest)
-                         and not re.search(r"\bне\s+(?:стреляешь|выпускаешь|выстреливаешь)\b", latest, re.I)):
-        ammo_log.append(consume_ammo(current, owned_ammo))
-    if owned_ammo and ammo_log:
-        # Движок уже списал патрон — правку модели выбрасываем, иначе выстрел съест два.
-        # Если движок НЕ списывал (выстрел без готовой проверки), правка модели остаётся:
-        # иначе проза говорит «стрела ушла», а в инвентаре всё ещё пять.
-        for field in ("inventory", "inventory_remove"):
-            if isinstance(new_state.get(field), list):
-                new_state[field] = [item for item in new_state[field] if ammo_kind(item) != owned_ammo]
-        if isinstance(transfers, list):
-            ammo_ids = {item.get("id") for item in current.get("inventory", [])
-                        if isinstance(item, dict) and ammo_kind(item) == owned_ammo}
-            transfers = [item for item in transfers if ammo_kind(item) != owned_ammo
-                         and (not isinstance(item, dict) or item.get("id") not in ammo_ids)]
+    transfers, ammo_log = _apply_ammo_edits(new_state, current, resolved_ammo, shot_weapon, next_check, latest, transfers)
     if transfers and not new_character:
         current["inventory"], transfer_facts = _transfer_items(
             _inventory_with_ids(current.get("inventory")), transfers, latest, letter_transfer=letter_transfer,
@@ -1398,109 +1559,12 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
                                     if _item_name(item) not in transferred_names
                                     and (not isinstance(item, dict) or item.get("id") not in transferred_ids)]
     trade_log, equipment_receipt_story = _apply_trade(current, new_state, campaign_scene, entities, latest, action, new_character)
-    resources = new_state.pop("resource_events", {})
-    resources = resources if isinstance(resources, dict) else {}
-    if not new_character:
-        inventory_evidence = resources.get("inventory")
-        wallet_evidence = resources.get("wallet")
-        cancelled = PURCHASE_CANCELLED.search(latest) and any(
-            isinstance(value, str) and re.search(r"покуп|прод|па[её]к|серебрян|золот|медн|цен|плат", value, re.I)
-            for value in (inventory_evidence, wallet_evidence))
-        if cancelled:
-            for field in ("inventory", "inventory_remove", *COINS):
-                new_state.pop(field, None)
-        else:
-            # Поле resource_events больше не обязательно и больше не решает всё за нас.
-            # Раньше его отсутствие стирало ЛЮБЫЕ изменения инвентаря и кошелька — вместе
-            # с патронами, израсходованными движком, и с наградой, которую проза уже
-            # объявила. Теперь правило читает саму реплику: новый предмет принимается,
-            # только если он назван и передан герою, а списание — если предмет упомянут.
-            proposed = new_state.get("inventory")
-            if isinstance(proposed, list):
-                owned = {_item_name(item) for item in current.get("inventory") or []}
-                kept = [item for item in proposed
-                        if _item_name(item) and (_item_name(item) in owned
-                                                 or item_handoff(_item_name(item), latest, inventory_evidence))]
-                if kept:
-                    new_state["inventory"] = kept
-                else:
-                    new_state.pop("inventory", None)
-            removals = new_state.get("inventory_remove")
-            if isinstance(removals, list):
-                kept = [item for item in removals
-                        if _item_name(item) and (mentions_item(_item_name(item), latest)
-                                                 or grounded_event(inventory_evidence, latest))]
-                if kept:
-                    new_state["inventory_remove"] = kept
-                else:
-                    new_state.pop("inventory_remove", None)
-            for coin in COINS:
-                if coin in new_state and not coin_change_grounded(
-                        coin, current.get(coin, 0), new_state[coin], latest, wallet_evidence):
-                    new_state.pop(coin, None)
-    inventory = current.get("inventory")
-    if isinstance(inventory, list):
-        removals = new_state.get("inventory_remove")
-        removals = removals if isinstance(removals, list) else []
-        if not new_character:
-            # Зелье, паёк, факел: проза уже израсходовала предмет — списываем,
-            # даже если модель не прислала inventory_remove. Только когда предмет
-            # ещё не в списке списаний, иначе одна порция съест две.
-            for entry in consumed_items(inventory, latest, action):
-                if not any(_item_name(row) == _item_name(entry) for row in removals if isinstance(row, dict)):
-                    removals = [*removals, entry]
-        installation = history[-1].get("content", "") if resolved_previous and result.get("success") and history else action
-        pin = installed_pin(inventory, installation, latest) if not new_character else None
-        if pin:
-            pin_id = pin.get("id") if isinstance(pin, dict) else None
-            removals = [item for item in removals if not isinstance(item, dict) or not (
-                PIN.search(_item_name(item)) or pin_id and item.get("id") == pin_id)]
-            removals.append({"name": _item_name(pin), "id": pin_id, "quantity": 1})
-            if isinstance(new_state.get("inventory"), list):
-                new_state["inventory"] = [item for item in new_state["inventory"] if not PIN.search(_item_name(item))]
-        current["inventory"] = _remove_inventory_items(inventory, removals, rejected=rejected)
-        proposed_items = new_state.get("inventory")
-        proposed_items = proposed_items if isinstance(proposed_items, list) else []
-        if not new_character and receives_sealed_letter(action, latest) and not any(
-                SEALED_LETTER.search(_item_name(item))
-                for item in [*current["inventory"], *proposed_items]):
-            current["inventory"].extend(_inventory_with_ids(["Запечатанное письмо"]))
-        loan = narrated_loan(action, latest) if not new_character else ""
-        if loan and not any(_item_name(item) == _item_name(loan)
-                            for item in [*current["inventory"], *proposed_items]):
-            current["inventory"].extend(_inventory_with_ids([loan]))
-    merged = dict(current)
-    merged["pending_check"] = next_check
-    dropped = set()
-    for k, v in new_state.items():
-        if v is None or k in {"inventory_remove", "level_upgrade", "level_history", "hp_delta",
-                              "hp_event", "quests", "quest_xp_awards", "quest_xp_paid_ids",
-                              "xp_event_ids", "last_state_event_id"}:
-            continue
-        # Серверные поля и незнакомые ключи не переносятся: лист — не место,
-        # куда рассказ пишет что угодно. Раньше «bogus» оседал в состоянии,
-        # а «down» убивал живого героя.
-        # Разрешено то, что уже есть в листе, плюс поля протокола: иначе
-        # отсечение мусора задевало бы настоящие поля вроде agenda.
-        if k in SERVER_OWNED or (k not in KNOWN_FIELDS and k not in current):
-            dropped.add(k)
-            continue
-        merged[k] = v
-    if isinstance(current.get("stats"), dict) and isinstance(new_state.get("stats"), dict):
-        merged["stats"] = {**current["stats"], **new_state["stats"]}
-    old_quests = current.get("quests")
-    old_quests = old_quests if isinstance(old_quests, list) else []
+    resources = _ground_resource_edits(new_state, current, latest, new_character)
+    _apply_inventory_removals(current, new_state, history, action, latest, new_character,
+                              resolved_previous, result, rejected)
     letter_rejected = bool(letter_log)
-    quest_changes = new_state.get("quests")
-    if letter_rejected:
-        # Quest progress and rewards cannot depend on a transfer the server rejected.
-        merged["quests"] = old_quests
-        reward_outcomes = None
-    else:
-        merged["quests"] = merge_quests(
-            old_quests, quest_changes if isinstance(quest_changes, list) else [], rejected=rejected,
-        )
-    _merge_array_fields(current, new_state, merged)
+    merged, dropped, old_quests, reward_outcomes = _merge_proposed_state(
+        current, new_state, next_check, letter_rejected, rejected, reward_outcomes)
     if not new_character and isinstance(merged.get("inventory"), list):
         for name in narrated_receipts(merged["inventory"], entities, latest,
                                       (campaign_scene or {}).get("location")):

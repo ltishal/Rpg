@@ -79,6 +79,8 @@ class AgentReviewWorkflowTest(unittest.TestCase):
         self.assertIn("engine/**", paths)
         self.assertIn("campaign.py", paths)
         self.assertIn("app.py", paths)
+        # Alpha 7.5.1: маршруты переехали в web/ — PR по вьюхам тоже должен ревьюиться.
+        self.assertIn("web/**", paths)
 
     def test_does_not_run_on_plain_push(self):
         self.assertNotIn("push", self.on, "агент — только на pull_request, не на push")
@@ -89,7 +91,7 @@ class AgentReviewWorkflowTest(unittest.TestCase):
         self.assertIn("fetch-depth: 0", self.text)
 
     def test_diff_is_limited_to_source_files(self):
-        self.assertIn("-- engine campaign.py app.py", self.text,
+        self.assertIn("-- engine campaign.py app.py web", self.text,
                       "дифф — только исходники: тесты и сам инструмент не мутируются")
 
     def test_runs_the_agent_over_the_whole_tests_directory(self):
