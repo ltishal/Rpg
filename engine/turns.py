@@ -723,12 +723,66 @@ def _assemble_narration(messages, state_note, projected, mode, tail_rules, lengt
         messages[0]["content"] += "\n\n" + PROTOCOL_PROMPT + WORLD_PROMPT
     else:
         messages[0]["content"] += "\nУчитывай active_effects; тики рассчитывает сервер. Используй npc_rule_effect как окончательный результат урона существу, если он указан."
-    # Alpha 7.5.6: контекст не выходит за бюджет токенов — старые реплики уходят первыми.
-    return token_policy.fit_context(messages)
+    # Alpha 7.5.8: сборка возвращает запрос как есть — бюджет проверяет _fit_final,
+    # потому что резерв под ответ известен только вызывающему.
+    return messages
+
+
+def _replace_sheet(messages, state_note, projected, mode):
+    """Переписать system-сообщение листа более коротким JSON; остальные сообщения как есть."""
+    content = state_note + json.dumps(projected, ensure_ascii=False,
+                                      separators=(",", ": ") if mode != "legacy" else None)
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if (isinstance(message, dict) and message.get("role") == "system"
+                and isinstance(message.get("content"), str)
+                and message["content"].startswith(state_note)):
+            out = list(messages)
+            out[index] = {"role": "system", "content": content}
+            return out
+    return messages
+
+
+def _fit_final(messages, projected, state_note, mode, reserve, token_diag=None):
+    """Alpha 7.5.8: финальная проверка после сборки запроса.
+
+    Контекст вместе с резервом под ответ должен уложиться в RPG_CONTEXT_TOKENS.
+    Сначала ужимаются хвосты листа (история мастеру нужна целиком), и только
+    потом уходят старые реплики.
+    """
+    limit = token_policy.CONTEXT_TOKEN_LIMIT
+    budget = token_policy.answer_budget(limit, reserve)
+    before = token_policy.context_tokens(messages)
+    if token_diag is not None:
+        token_diag["context_tokens"] = before
+        token_diag["context_budget"] = budget
+        token_diag["answer_reserve"] = max(0, int(reserve or 0))
+    if before <= budget:
+        return messages
+    shrunk = projected
+    while True:
+        next_projection = token_policy.shrink_projection(shrunk)
+        if next_projection is shrunk:
+            break
+        shrunk = next_projection
+        messages = _replace_sheet(messages, state_note, shrunk, mode)
+        after = token_policy.context_tokens(messages)
+        if after <= budget:
+            if token_diag is not None:
+                token_diag["sheet_shrunk"] = True
+                token_diag["context_tokens"] = after
+            return messages
+    fitted = token_policy.fit_context(messages, limit=budget)
+    if token_diag is not None:
+        token_diag["sheet_shrunk"] = True
+        token_diag["history_dropped"] = len(messages) - len(fitted)
+        token_diag["context_tokens"] = token_policy.context_tokens(fitted)
+    return fitted
 
 
 def prepare_narration(messages, game_state, action, check, result, *,
-                      setup_turn, party, inline_state_enabled, token_diag=None):
+                      setup_turn, party, inline_state_enabled, token_diag=None,
+                      answer_reserve=0):
     """Build the narrator context and verify the action can proceed.
 
     Фазы разнесены по функциям выше: промпт и пропуск проверки, проверки хода, контекст
@@ -787,8 +841,11 @@ def prepare_narration(messages, game_state, action, check, result, *,
     length_note = "" if setup_turn else "\n\n" + turn_rule + "\n\n" + LENGTH_NOTE
     state_note = STATE_NOTE_SETUP if setup_turn else STATE_NOTE
     tail_rules = _narration_tail_rules(rules_mode, inline_enabled, query, state_context, setup_turn)
-    return _assemble_narration(messages, state_note, projected, mode, tail_rules, length_note,
-                               game_state, inline_enabled), inline_enabled
+    assembled = _assemble_narration(messages, state_note, projected, mode, tail_rules, length_note,
+                                    game_state, inline_enabled)
+    # Alpha 7.5.8: после сборки запроса — проверка «контекст + резерв под ответ влезают в окно».
+    return _fit_final(assembled, projected, state_note, mode, answer_reserve,
+                      token_diag), inline_enabled
 
 
 @dataclass(frozen=True)

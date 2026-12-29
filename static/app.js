@@ -2034,16 +2034,44 @@ async function loadDeathChoices() {
 }
 
 /* RELATIONS — вкладка отношений с NPC (Alpha 7.5.7) */
+/* Alpha 7.5.8: обязательства карточки NPC. По who_id — всегда; старая запись без
+   who_id — по имени, только если имя однозначно указывает на этого NPC (ровно одна
+   сущность мира с таким именем), как в engine/obligations.py. */
+function npcNameKey(value) {
+  return typeof value === 'string' ? value.trim().toLowerCase().replace(/ё/g, 'е') : '';
+}
+
+function npcObligations(row, obligations, entities) {
+  const list = Array.isArray(obligations) ? obligations : [];
+  if (!row || typeof row !== 'object') return [];
+  const id = typeof row.id === 'string' ? row.id : '';
+  const key = npcNameKey(row.name);
+  const owners = new Set((Array.isArray(entities) ? entities : [])
+    .filter(e => e && typeof e === 'object' && typeof e.id === 'string' && key && npcNameKey(e.name) === key)
+    .map(e => e.id));
+  const legacy = Boolean(id && key) && owners.size === 1 && owners.has(id);
+  return list.filter(item => {
+    if (!item || typeof item !== 'object') return false;
+    if (item.who_id) return item.who_id === id;
+    return legacy && npcNameKey(item.who) === key;
+  });
+}
+
 function doRelations() {
   if (!state) return;
   const rows = Array.isArray(state.relationships) ? state.relationships : [];
+  const allObligations = Array.isArray(state.obligations) ? state.obligations : [];
+  const allEntities = Array.isArray(state.world_entities) ? state.world_entities : [];
   const cards = rows.length ? rows.map(item => {
     const attitude = (item.attitude !== undefined && item.attitude !== null && item.attitude !== '')
       ? `<span class="tag">${esc(String(item.attitude))}</span>` : '';
     const note = item.note ? `<div class="world-meta">${esc(item.note)}</div>` : '';
     const memory = Array.isArray(item.memory) && item.memory.length
       ? `<ul class="world-meta">${item.memory.map(line => `<li>${esc(line)}</li>`).join('')}</ul>` : '';
-    return `<div class="note-card"><div class="note-header"><span class="note-title">🤝 ${esc(item.name || 'Без имени')}</span>${attitude}</div>${note}${memory}</div>`;
+    const debts = npcObligations(item, allObligations, allEntities);
+    const debtsHtml = debts.length
+      ? `<div class="world-meta">обязательства: ${debts.map(d => esc(d.what || '')).join('; ')}</div>` : '';
+    return `<div class="note-card"><div class="note-header"><span class="note-title">🤝 ${esc(item.name || 'Без имени')}</span>${attitude}</div>${note}${memory}${debtsHtml}</div>`;
   }).join('') : '<div class="tag empty">знакомств пока нет</div>';
   modalContent.innerHTML = `<h3>🤝 Отношения с NPC</h3>
     <p class="world-meta">Память NPC о том, что между вами произошло.</p>

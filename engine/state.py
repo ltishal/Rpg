@@ -1588,10 +1588,10 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
     if not new_character:
         merged["key_events"] = key_events.merge_key_events(
             current.get("key_events"), key_event_updates, source=latest,
-            turn=last_index // 2, minute=minute, rejected=rejected)
+            turn=last_index // 2, minute=minute, rejected=rejected, entities=entities)
         merged["obligations"] = obligations.merge_obligations(
             current.get("obligations"), obligation_updates, source=latest + "\n" + action,
-            minute=minute, rejected=rejected)
+            minute=minute, rejected=rejected, entities=entities)
     if not new_character and isinstance(merged.get("inventory"), list):
         for name in narrated_receipts(merged["inventory"], entities, latest,
                                       (campaign_scene or {}).get("location")):

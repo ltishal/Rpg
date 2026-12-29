@@ -19,8 +19,10 @@ from engine.history import HISTORY_BATCH, dialogue_chars, window_start
 PENDING_TTL = float(os.getenv("PARTY_PENDING_TTL", "900"))
 # Версия структуры базы (PRAGMA user_version). Миграции идут при каждом старте и идемпотентны.
 SCHEMA_VERSION = 2
-# Копия базы каждые BACKUP_EVERY подтверждённых ходов; хранится BACKUP_KEEP последних.
+# Копия базы раз в BACKUP_EVERY подтверждённых ходов, но не чаще BACKUP_EVERY_SECONDS:
+# на быстром стенде 50 000 ходов давали 500 полных копий за 4 минуты. Хранятся BACKUP_KEEP последних.
 BACKUP_EVERY = max(1, int(os.getenv("PARTY_BACKUP_EVERY", "100")))
+BACKUP_EVERY_SECONDS = max(1.0, float(os.getenv("PARTY_BACKUP_SECONDS", "600")))
 BACKUP_KEEP = max(1, int(os.getenv("PARTY_BACKUP_KEEP", "5")))
 
 
@@ -40,6 +42,9 @@ class PartyStore:
     def __init__(self, path):
         self.path = path
         self._commits = 0
+        self._last_backup = None
+        # Alpha 7.5.8: итог PRAGMA quick_check после initialize(): «ok» — база цела.
+        self.integrity = ""
 
     def initialize(self):
         with closing(self._connect()) as db:
@@ -96,6 +101,21 @@ class PartyStore:
                     db.execute("ALTER TABLE party_turn ADD COLUMN staged_at REAL")
                 self._migrate_history(db)
                 db.execute("PRAGMA user_version = %d" % SCHEMA_VERSION)
+        # Alpha 7.5.8: quick_check на старте. Битый файл не должен молча жить
+        # до первого хода — сразу видно в логе и в [boot].
+        self.integrity = self._quick_check(self.path)
+
+    @staticmethod
+    def _quick_check(path):
+        """PRAGMA quick_check по файлу: «ok» — база цела; иначе — что сломано."""
+        if not Path(path).exists():
+            return "ok"
+        try:
+            with closing(sqlite3.connect(path)) as db:
+                row = db.execute("PRAGMA quick_check").fetchone()
+        except sqlite3.Error as exc:
+            return "%s: %s" % (type(exc).__name__, exc)
+        return row[0] if row else ""
 
     def backup(self, directory=None, keep=None, suffix=""):
         """Копия базы через sqlite3 backup API; хранит keep последних копий.
@@ -108,8 +128,23 @@ class PartyStore:
         stem = Path(self.path).stem
         stamp = _time_module.strftime("%Y%m%d-%H%M%S", _time_module.gmtime())
         target = folder / ("%s-%s%s.sqlite3" % (stem, stamp, suffix))
+        if target.exists():
+            # Alpha 7.5.8: две копии в одну секунду — разные имена, а не перезапись одной.
+            target = folder / ("%s-%s-%d%s.sqlite3" % (stem, stamp, 0, suffix))
+            counter = 0
+            while target.exists():
+                counter += 1
+                target = folder / ("%s-%s-%d%s.sqlite3" % (stem, stamp, counter, suffix))
         with closing(self._connect()) as source, closing(sqlite3.connect(target)) as copy:
             source.backup(copy)
+        # Alpha 7.5.8: копия проверяется до того, как её увидят; битая — удаляется.
+        status = self._quick_check(target)
+        if status != "ok":
+            try:
+                target.unlink()
+            except OSError:
+                pass
+            raise sqlite3.DatabaseError("копия не прошла quick_check: %s" % status)
         for old in sorted(folder.glob("%s-*.sqlite3" % stem))[:-keep]:
             try:
                 old.unlink()
@@ -119,17 +154,63 @@ class PartyStore:
 
     def integrity_check(self):
         """PRAGMA quick_check: «ok» — база цела; иная строка — что именно сломано."""
-        with closing(self._connect()) as db:
-            row = db.execute("PRAGMA quick_check").fetchone()
-        return row[0] if row else ""
+        self.integrity = self._quick_check(self.path)
+        return self.integrity
+
+    def latest_backup(self, directory=None):
+        """Самая свежая целая копия из backups/ (или None)."""
+        folder = Path(directory) if directory is not None else Path(self.path).parent / "backups"
+        stem = Path(self.path).stem
+        for candidate in sorted(folder.glob("%s-*.sqlite3" % stem), reverse=True):
+            if self._quick_check(candidate) == "ok":
+                return candidate
+        return None
+
+    def restore_latest(self, directory=None):
+        """Откатиться на самую свежую целую копию, если сама база битая.
+
+        Битый файл остаётся рядом как *.broken — не уничтожается. Возвращает путь
+        копии, с которой восстановились, или None, если восстанавливаться не на что
+        или база и так цела.
+        """
+        if self._quick_check(self.path) == "ok":
+            return None
+        source = self.latest_backup(directory)
+        if source is None:
+            return None
+        broken = Path(str(self.path) + ".broken")
+        try:
+            if Path(self.path).exists():
+                os.replace(self.path, broken)
+            for tail in ("-wal", "-shm"):
+                side = Path(str(self.path) + tail)
+                if side.exists():
+                    side.unlink()
+        except OSError:
+            pass
+        try:
+            with closing(sqlite3.connect(source)) as copy, closing(sqlite3.connect(self.path)) as target:
+                copy.backup(target)
+        except sqlite3.Error:
+            return None
+        self.integrity = self._quick_check(self.path)
+        return source if self.integrity == "ok" else None
 
     def _after_commit(self):
-        """Каждые BACKUP_EVERY подтверждённых ходов — копия базы."""
+        """Копия базы: каждые BACKUP_EVERY ходов, но не чаще раза в BACKUP_EVERY_SECONDS.
+
+        Счётчик задаёт «когда пора посмотреть», время — «не пора ли ещё раз»:
+        при быстрых ходах копия всё равно одна на интервал, а не на каждые сто ходов.
+        """
         self._commits += 1
         if self._commits % BACKUP_EVERY:
             return
+        now = _time_module.time()
+        if self._last_backup is not None and now - self._last_backup < BACKUP_EVERY_SECONDS:
+            return
         try:
             self.backup()
+            self._last_backup = now
         except (OSError, sqlite3.Error):
             pass
 

@@ -60,13 +60,15 @@ const chunks = [
   decl('function contentModeSummary(mode) '),
   decl('function formatCoins(wallet, showZero = false) '),
   decl('function applyStatePatch(baseState, patch, removed) '),
+  decl('function npcNameKey(value) '),
+  decl('function npcObligations(row, obligations, entities) '),
 ];
 
 const sandbox = {};
 vm.createContext(sandbox);
 vm.runInContext(chunks.join('\n') + '\nthis.__api = {DAMAGE_ELEMENT_LABEL, weaponDamageText, STORY_MODES,'
   + ' storyModeLabel, storyModeSummary, CONTENT_MODES, contentModeLabel, contentModeSummary,'
-  + ' formatCoins, applyStatePatch};', sandbox);
+  + ' formatCoins, applyStatePatch, npcNameKey, npcObligations};', sandbox);
 const api = sandbox.__api;
 
 // weaponDamageText: урон оружия одной строкой
@@ -116,5 +118,30 @@ eq(api.formatCoins({gold: 1, silver: 2, copper: 3}), '1 зм · 2 см · 3 мм
 // Таблица стихий — восемь ключей
 eq(Object.keys(api.DAMAGE_ELEMENT_LABEL).sort().join(','),
   'arcane,cold,fire,lightning,physical,poison,radiant,shadow', 'стихии');
+
+// npcObligations: обязательства карточки NPC — по who_id, а старые записи без who_id
+// только по однозначному имени (как в engine/obligations.py)
+{
+  const debts = [
+    {who_id: 'npc-1', who: 'Староста', what: 'долг 1'},
+    {who_id: 'npc-2', who: 'Староста', what: 'долг 2'},
+    {who: 'Староста', what: 'старый долг без id'},
+  ];
+  const twins = [{id: 'npc-1', name: 'Староста'}, {id: 'npc-2', name: 'Староста'}];
+  eq(api.npcObligations({id: 'npc-1', name: 'Староста'}, debts, twins).map(d => d.what).join(','),
+    'долг 1', 'у каждого одноимённого NPC свой долг; неоднозначное имя не при чём');
+  eq(api.npcObligations({id: 'npc-2', name: 'Староста'}, debts, twins).map(d => d.what).join(','),
+    'долг 2', 'второй одноимённый NPC');
+  eq(api.npcObligations({id: 'npc-3', name: 'Староста'}, debts, twins).length, 0,
+    'незнакомый id не получает чужих долгов');
+  const single = [{id: 'npc-9', name: 'Трактирщик'}];
+  eq(api.npcObligations({id: 'npc-9', name: 'Трактирщик'}, [{who: 'трактирщик', what: 'старый долг'}], single)
+    .map(d => d.what).join(','), 'старый долг', 'однозначное имя — старая запись без who_id находится');
+  eq(api.npcObligations({id: 'npc-9', name: 'Трактирщик'}, debts, single).length, 0,
+    'запись с who_id чужого NPC не цепляется по имени');
+  eq(api.npcObligations(null, debts, twins).length, 0, 'нет карточки — нет долгов');
+  eq(api.npcObligations({id: 'npc-1', name: 'Староста'}, null, twins).length, 0, 'нет журнала — нет долгов');
+  eq(api.npcNameKey('  Ёлка '), 'елка', 'ключ имени: регистр, пробелы, ё');
+}
 
 console.log('ok: ' + asserts + ' проверок логики static/app.js');

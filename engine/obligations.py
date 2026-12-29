@@ -4,10 +4,12 @@
 Мастер ведёт их в состоянии партии, чтобы они не терялись при свёртке
 истории и не забывались через десять ходов. Запись:
 
-    {id, kind, who, what, due, status, since, evidence}
+    {id, kind, who, who_id, what, due, status, since, evidence}
 
 kind   — promise (обещание), debt (долг), obligation (обязательство);
 who    — кому или кто должен (имя NPC или «герой»);
+who_id — id сущности из world_entities (Alpha 7.5.8): два одноимённых NPC — два разных
+         долга. Старая запись без who_id получает его по имени, если имя однозначно;
 what   — суть в одну строку;
 due    — срок словами из реплики, если назван;
 status — open, done или failed.
@@ -18,6 +20,7 @@ status — open, done или failed.
 import hashlib
 import re
 
+from engine import entities as entities_index
 from engine.rejections import EVIDENCE, OVERFLOW, SHAPE, collect
 from engine.turn_protocol import evidence_ok
 
@@ -30,6 +33,7 @@ KIND_ALIASES = {
 MAX_OBLIGATIONS = 40
 MAX_WHAT = 200
 MAX_WHO = 80
+MAX_WHO_ID = 80
 MAX_DUE = 80
 MAX_UPDATES = 6
 MAX_CONTEXT = 8
@@ -70,6 +74,9 @@ def normalize_obligation(entry):
     ident = _text(entry.get("id"), 60).casefold() or obligation_id(kind, who, what)
     record = {"id": ident, "kind": kind, "who": who, "what": what,
               "status": _status(entry.get("status"))}
+    who_id = _text(entry.get("who_id"), MAX_WHO_ID)
+    if who_id:
+        record["who_id"] = who_id
     due = _text(entry.get("due"), MAX_DUE)
     if due:
         record["due"] = due
@@ -85,11 +92,35 @@ def normalize_obligation(entry):
     return record
 
 
-def merge_obligations(previous, updates, *, source, minute=None, rejected=None):
-    """Открыть/закрыть обязательства по новой реплике (append-or-update по id)."""
+def _adopt_who_ids(records, entities):
+    """Старые записи по имени получают who_id сущности мира — один раз, без догадок при тёзках.
+
+    «герой» — не сущность мира: его запись who_id не получает.
+    """
+    known = entities_index.name_to_id(entities)
+    if not known:
+        return
+    for record in records:
+        if record.get("who_id"):
+            continue
+        who = record.get("who", "")
+        if not who or entities_index.name_key(who) == "герой":
+            continue
+        ident = known.get(entities_index.name_key(who))
+        if ident:
+            record["who_id"] = ident
+
+
+def merge_obligations(previous, updates, *, source, minute=None, rejected=None, entities=None):
+    """Открыть/закрыть обязательства по новой реплике (append-or-update по id).
+
+    entities — world_entities: старые записи без who_id получают id сущности по имени,
+    если имя однозначно. Новую запись мастер может привязать к id через who_id.
+    """
     rejected = collect(rejected)
     records = [item for item in (normalize_obligation(entry) for entry in previous or [])
                if item]
+    _adopt_who_ids(records, entities)
     by_id = {item["id"]: index for index, item in enumerate(records)}
     rows = updates if isinstance(updates, list) else []
     if len(rows) > MAX_UPDATES:
@@ -119,6 +150,9 @@ def merge_obligations(previous, updates, *, source, minute=None, rejected=None):
                         record[field] = value
             if type(patch.get("due_minute")) is int and patch["due_minute"] >= 0:
                 record["due_minute"] = patch["due_minute"]
+            who_id = _text(patch.get("who_id"), MAX_WHO_ID)
+            if who_id:
+                record["who_id"] = who_id
             record["evidence"] = _text(evidence, 200)
         else:
             what = _text(patch.get("what"), MAX_WHAT)
@@ -127,9 +161,14 @@ def merge_obligations(previous, updates, *, source, minute=None, rejected=None):
                 continue
             kind = _kind(patch.get("kind"))
             who = _text(patch.get("who"), MAX_WHO)
+            who_id = _text(patch.get("who_id"), MAX_WHO_ID)
+            if not who_id and who:
+                who_id = entities_index.name_to_id(entities).get(entities_index.name_key(who), "")
             record = {"id": ident or obligation_id(kind, who, what), "kind": kind, "who": who,
                       "what": what, "status": _status(patch.get("status")),
                       "evidence": _text(evidence, 200)}
+            if who_id:
+                record["who_id"] = who_id
             due = _text(patch.get("due"), MAX_DUE)
             if due:
                 record["due"] = due
@@ -190,7 +229,7 @@ def context(obligations, query, limit=MAX_CONTEXT, minute=None):
     chosen = sorted(pair[0] for pair in ranked[:limit])
     out = []
     for item in (rows[index] for index in chosen):
-        entry = {key: item[key] for key in ("id", "kind", "who", "what", "due", "due_minute", "status")
+        entry = {key: item[key] for key in ("id", "kind", "who", "who_id", "what", "due", "due_minute", "status")
                  if key in item}
         if is_overdue(item):
             entry["overdue"] = True

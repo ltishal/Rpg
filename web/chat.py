@@ -128,10 +128,17 @@ def api_chat():
         action["content"] = f"[[БРОСОК]] {result['expr']} = {result['total']}."
         action.pop("roll_receipt", None)
     token_diag = {}
+    # Alpha 7.5.8: резерв под ответ мастера. Верхняя оценка: budget() может только уменьшить
+    # narration_limit, поэтому контекст, ужатый под неё, влезает и при меньшем лимите.
+    answer_reserve = (_H().NARRATION_SETUP_TOKENS if setup_turn
+                     else narration_budget(str(action.get("content", "")), _H().NARRATION_MAX_TOKENS))
+    if _H().INLINE_STATE_ENABLED and not _H().ENGINE_BRIEF:
+        answer_reserve += _H().INLINE_STATE_EXTRA_TOKENS
     try:
         messages, inline_enabled = prepare_narration(
             messages, game_state, action, check, result, setup_turn=setup_turn,
             party=party, inline_state_enabled=_H().INLINE_STATE_ENABLED and not _H().ENGINE_BRIEF, token_diag=token_diag,
+            answer_reserve=answer_reserve,
         )
     except UnsignedRoll as exc:
         return _H().jsonify({"error": str(exc)}), 409

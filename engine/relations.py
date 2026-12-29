@@ -15,6 +15,8 @@ memory — короткие записи о событиях, до MAX_MEMORY ш
 """
 import re
 
+from engine import entities as entities_index
+
 MAX_MEMORY = 8
 MAX_MEMORY_ITEM = 140
 MAX_NOTE = 200
@@ -66,16 +68,11 @@ def normalize_relationship(entry):
 
 
 def _entity_ids(entities):
-    """Имя -> id сущности мира, если это имя однозначно указывает на одну сущность."""
-    names = {}
-    for entity in entities or []:
-        if not isinstance(entity, dict):
-            continue
-        ident = _text(entity.get("id"), MAX_ID)
-        key = _name_key(entity.get("name"))
-        if ident and key:
-            names.setdefault(key, set()).add(ident)
-    return {key: next(iter(found)) for key, found in names.items() if len(found) == 1}
+    """Имя -> id сущности мира, если это имя однозначно указывает на одну сущность.
+
+    Alpha 7.5.8: разбор world_entities общий с обязательствами и событиями (engine.entities).
+    """
+    return entities_index.name_to_id(entities)
 
 
 def _adopt_entity_ids(records, entities):

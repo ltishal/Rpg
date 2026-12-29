@@ -27,9 +27,9 @@ SHORT = """
 В STATE_DELTA только изменения этого хода. Не переписывай прежние значения.
 Время: elapsed:{minutes,evidence} только за явно прошедшие минуты, evidence — дословная цитата.
 Для точного часа в конце действия clock_end:{evidence}. Не считай расписание или обещание прошедшим временем.
-Отношения relationships:[{name,attitude,note,memory}]. memory дописывай к прежним записям, не стирай. Не меняй ресурсы из-за обсуждения или попытки.
-Обещания obligations:[{kind,who,what,due,status,evidence}]. kind: promise, debt, obligation; закрытие — с прежним id и status; evidence — цитата из реплики или действия.
-Память событий key_events:[{text,evidence}]. Только ключевые события; evidence — цитата из новой реплики.
+Отношения relationships:[{name,id,attitude,note,memory}]. memory дописывай к прежним записям, не стирай. Не меняй ресурсы из-за обсуждения или попытки.
+Обещания obligations:[{kind,who,who_id,what,due,status,evidence}]. kind: promise, debt, obligation; закрытие — с прежним id и status; evidence — цитата из реплики или действия.
+Память событий key_events:[{text,entity_id,evidence}]. Только ключевые события; evidence — цитата из новой реплики.
 Если возникли квест, расчёт ресурсов, бой, эффект, обучение или иное изменение вне этих правил,
 сохрани полноценную сцену и верни null вместо частичной дельты. Если изменений нет, верни {}.
 """
@@ -382,13 +382,54 @@ def context_tokens(messages):
                for message in messages if isinstance(message, dict))
 
 
-def fit_context(messages, limit=None):
+def answer_budget(limit=None, reserve=0):
+    """Сколько токенов остаётся контексту, если reserve нужно оставить под ответ мастера.
+
+    Контекст и ответ живут в одном окне провайдера: если лист и история заняли всё,
+    ответ обрывается на середине, а ход всё равно оплачен.
+    """
+    limit = CONTEXT_TOKEN_LIMIT if limit is None else limit
+    reserve = max(0, int(reserve or 0))
+    if reserve >= limit:
+        # Резерв не может съесть весь контекст: половина окна остаётся листу и истории.
+        return max(1, limit // 2)
+    return limit - reserve
+
+
+# Ключи листа, которые можно укоротить без потери хода: это хвосты памяти, а не состояние героя.
+SHRINK_LIST_KEYS = ("damage_log", "relationships", "obligations", "key_events", "journal", "facts")
+
+
+def shrink_projection(ctx):
+    """Один шаг ужатия листа: хвосты памяти вдвое короче, самый старый край уходит.
+
+    Ядро героя (hp, gold, position, inventory, scene, world_clock, combat) не трогается.
+    Возвращает тот же объект, если ужимать больше нечего, — по нему вызывающий видит предел.
+    """
+    out = dict(ctx)
+    changed = False
+    for key in SHRINK_LIST_KEYS:
+        value = out.get(key)
+        if isinstance(value, list) and len(value) > 1:
+            out[key] = value[-(len(value) // 2):]
+            changed = True
+    if changed:
+        return out
+    for key in SHRINK_LIST_KEYS:
+        if isinstance(out.get(key), list) and out[key]:
+            del out[key]
+            return out
+    return ctx
+
+
+def fit_context(messages, limit=None, reserve=0):
     """Уложить контекст в бюджет токенов: старые реплики истории уходят первыми.
 
     Системные блоки (правила, лист, сводка) и последнее сообщение не
     выбрасываются. Пара «действие игрока → ответ мастера» уходит целиком.
+    reserve — токены, которые нужно оставить под ответ мастера.
     """
-    limit = CONTEXT_TOKEN_LIMIT if limit is None else limit
+    limit = answer_budget(limit, reserve)
     messages = [message for message in messages if isinstance(message, dict)]
     total = context_tokens(messages)
     if total <= limit:

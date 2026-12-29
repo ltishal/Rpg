@@ -5,13 +5,17 @@
 резюме. Ключевые события — то, что должно пережить свёртку: они лежат в
 состоянии партии отдельными записями и подмешиваются в лист перед ходом.
 
-Запись: {id, text, turn, minute?, evidence?}. id устойчивый, text — одна строка
-до MAX_EVENT_TEXT символов. Принимается только то, что подтверждено новой
-репликой мастера (улика — цитата из неё), как факты и действия NPC.
+Запись: {id, text, turn, minute?, evidence?, pin?, entity_id?}. id устойчивый, text — одна строка
+до MAX_EVENT_TEXT символов. Принимается только то, что подтверждено новой репликой мастера (улика — цитата из неё), как факты и действия NPC.
+
+entity_id — id сущности из world_entities, о которой событие (Alpha 7.5.8): «клятва Брану»
+остаётся про того Брана, даже если в мире два тёзки. Старая запись без entity_id получает id
+по имени, если имя однозначно и упомянуто в тексте ровно одной сущностью.
 """
 import hashlib
 import re
 
+from engine import entities as entities_index
 from engine.morph import stems
 from engine.rejections import EVIDENCE, OVERFLOW, SHAPE, collect
 from engine.turn_protocol import evidence_ok
@@ -19,6 +23,7 @@ from engine.turn_protocol import evidence_ok
 MAX_KEY_EVENTS = 60
 MAX_EVENT_TEXT = 200
 MAX_EVENT_EVIDENCE = 200
+MAX_EVENT_ENTITY = 80
 MAX_UPDATES = 6
 MAX_CONTEXT_EVENTS = 8
 _SPACES = re.compile(r"\s+")
@@ -54,10 +59,23 @@ def normalize_event(entry):
         event["evidence"] = evidence
     if entry.get("pin"):
         event["pin"] = True
+    entity_id = _text(entry.get("entity_id"), MAX_EVENT_ENTITY)
+    if entity_id:
+        event["entity_id"] = entity_id
     return event
 
 
-def merge_key_events(previous, updates, *, source, turn=0, minute=None, rejected=None):
+def _adopt_entity_ids(events, entities):
+    """Старые события получают entity_id по упомянутому в тексте имени — без догадок при тёзках."""
+    for event in events:
+        if event.get("entity_id"):
+            continue
+        ident = entities_index.one_mention(event.get("text", ""), entities)
+        if ident:
+            event["entity_id"] = ident
+
+
+def merge_key_events(previous, updates, *, source, turn=0, minute=None, rejected=None, entities=None):
     """Добавить/обновить ключевые события по новой реплике.
 
     events — append-or-update по id, поэтому повтор того же события не плодит
@@ -67,6 +85,7 @@ def merge_key_events(previous, updates, *, source, turn=0, minute=None, rejected
     rejected = collect(rejected)
     events = [event for event in (normalize_event(item) for item in previous or [])
               if event]
+    _adopt_entity_ids(events, entities)
     by_id = {event["id"]: index for index, event in enumerate(events)}
     rows = updates if isinstance(updates, list) else []
     if len(rows) > MAX_UPDATES:
@@ -88,6 +107,13 @@ def merge_key_events(previous, updates, *, source, turn=0, minute=None, rejected
         if type(minute) is int and minute >= 0:
             event["minute"] = minute
         event["evidence"] = _text(patch.get("evidence"), MAX_EVENT_EVIDENCE)
+        entity_id = _text(patch.get("entity_id"), MAX_EVENT_ENTITY)
+        if not entity_id:
+            entity_id = entities_index.one_mention(text, entities)
+        if not entity_id and ident in by_id:
+            entity_id = events[by_id[ident]].get("entity_id", "")
+        if entity_id:
+            event["entity_id"] = entity_id
         pinned = patch.get("pin")
         if ident in by_id:
             if pinned is None:
@@ -137,5 +163,5 @@ def context(events, query, limit=MAX_CONTEXT_EVENTS):
             chosen.append(event)
     order = {event["id"]: index for index, event in enumerate(rows)}
     chosen.sort(key=lambda event: order.get(event["id"], 0))
-    return [{key: event[key] for key in ("id", "text", "turn") if key in event}
+    return [{key: event[key] for key in ("id", "text", "turn", "entity_id") if key in event}
             for event in chosen[:limit]]

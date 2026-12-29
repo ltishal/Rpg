@@ -66,7 +66,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.5.7"
+APP_REVISION = "world-alpha7.5.8"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -204,6 +204,18 @@ TOKEN_USAGE = TokenUsage(SAVES_DIR / "token_usage.sqlite3")
 PARTIES = PartyStore(SAVES_DIR / "parties.sqlite3")
 JOURNAL = journal_from_env(SAVES_DIR)
 PARTIES.initialize()
+# Alpha 7.5.8: целостность базы видна сразу при старте. Битый файл не остаётся
+# до первого хода: пробуем откатиться на самую свежую целую копию из backups/.
+if PARTIES.integrity != "ok":
+    print(f"[boot] ВНИМАНИЕ: quick_check parties.sqlite3: {PARTIES.integrity}", flush=True)
+    restored = PARTIES.restore_latest()
+    if restored:
+        print(f"[boot] parties.sqlite3 восстановлена из {restored.name}, "
+              f"quick_check: {PARTIES.integrity}", flush=True)
+    else:
+        print("[boot] целой копии в backups/ нет или восстановление не удалось", flush=True)
+else:
+    print("[boot] quick_check parties.sqlite3: ok", flush=True)
 API_BUDGET = ApiBudget(SAVES_DIR / 'api_budget.sqlite3',
     global_calls=max(1,int(os.getenv('API_DAILY_CALLS','3000'))),
     owner_calls=max(1,int(os.getenv('API_OWNER_DAILY_CALLS','150'))),
