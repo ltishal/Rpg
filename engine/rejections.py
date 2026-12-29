@@ -28,6 +28,14 @@ subtract the same item twice, and their failures are usually EVIDENCE anyway.
 MAX_ENTRIES = 24
 MAX_TEXT = 160
 
+# Alpha 7.6.0: отказ прошлого хода доходит до мастера, а не только до журнала.
+# Журнал читает человек; мастер на следующем ходу уверенно говорил «у тебя их нет», потому
+# что не знал, что движок отбросил приход. Строка в листе — самый дешёвый способ убрать это
+# противоречие: она едет вместе с состоянием, которое мастер и так читает каждый ход.
+# Мало и коротко: это подсказка, а не второй журнал, и она платится токенами каждый ход.
+MASTER_LINES = 4
+MASTER_CHARS = 120
+
 SHAPE = "shape"
 EVIDENCE = "evidence"
 DUPLICATE = "duplicate"
@@ -78,6 +86,10 @@ class Rejections:
     def reasons_for(self, fields):
         return [line for line, field, kind in self.rows if kind == SHAPE and field in fields]
 
+    def for_master(self):
+        """Что отклонили в этом ходу — в лист следующего хода, коротко и без журнала."""
+        return [line[:MASTER_CHARS] for line in self.entries()[:MASTER_LINES]]
+
     def counts(self):
         counted = {}
         for _line, _field, kind in self.rows:
@@ -112,6 +124,9 @@ class _Ignore:
     def reasons_for(self, fields):
         return []
 
+    def for_master(self):
+        return []
+
     def counts(self):
         return {}
 
@@ -128,3 +143,21 @@ IGNORE = _Ignore()
 def collect(rejected=None):
     """`rejected` if it can record, otherwise a collector that costs nothing."""
     return rejected if hasattr(rejected, "add") else IGNORE
+
+
+def note_turn_refusals(state, rejected=None):
+    """Положить выжимку отказов в лист следующего хода — или убрать вчерашнюю.
+
+    Здесь, а не в apply_state: применение хода обязано быть одинаковым независимо от того,
+    есть ли рядом сборщик отказов (alpha595, «состояние одинаково, когда никто не слушает»).
+    Лист — другое дело: он существует только чтобы мастер читал, и отказ прошлого хода для
+    него такой же факт, как число в кошельке.
+
+    Пустой список не остаётся: строка стоит токенов на каждом ходу, а сказать ей нечего.
+    """
+    prior = collect(rejected).for_master()
+    if prior:
+        state["turn_refusals"] = prior
+    else:
+        state.pop("turn_refusals", None)
+    return state

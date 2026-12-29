@@ -605,6 +605,17 @@ def _fill_hero_resources(state_context, game_state, setup_turn):
         capacity=6+max(0,hero_stat(game_state,'int'))*2
         state_context.update(mana=capacity,max_mana=capacity)
 
+def _fill_prior_refusals(state_context, game_state, setup_turn):
+    """Отказы прошлого хода — в лист. Без них мастер уверенно говорит «у тебя их нет».
+
+    Движок уже записал отказ в журнал, но журнал читает игрок, а не мастер. Строка едет
+    вместе с листом, который мастер и так получает каждый ход, и превращает молчаливое
+    расхождение «в прозе монеты есть, в кошельке нет» в известный факт.
+    """
+    prior = game_state.get("turn_refusals")
+    if not setup_turn and isinstance(prior, list) and prior:
+        state_context["turn_refusals"] = prior
+
 
 def _fill_roll_context(state_context, game_state, result, check, query):
     """Итог броска, правило движка и ожидающая проверка; неподписанный бросок — отказ."""
@@ -797,6 +808,7 @@ def prepare_narration(messages, game_state, action, check, result, *,
     _fill_world_clock(state_context, game_state, plan)
     _fill_memory_and_scene(state_context, game_state, query, check, setup_turn, history)
     _fill_hero_resources(state_context, game_state, setup_turn)
+    _fill_prior_refusals(state_context, game_state, setup_turn)
     _fill_roll_context(state_context, game_state, result, check, query)
     next_upgrade_level = _next_upgrade_level(game_state)
     _fill_character_sheet(state_context, game_state, setup_turn, next_upgrade_level)

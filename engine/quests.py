@@ -8,79 +8,61 @@ from copy import deepcopy
 from itertools import chain
 from uuid import uuid4
 
-from engine.morph import stems, verb, verb1, verb2, verb3, word_stem
+from engine.morph import stems, verb1, verb2, verb3, verb_families, verb_family, word_stem
 from engine.turn_protocol import grounded_event
 from engine.world import entry_roles, key, npc_title_and_name, records
 
 
 NPC_EVENTS = {
-    "receive_item": "|".join((
-        verb("вруч", "вруча"), verb("переда", "передава"), verb("отда", "отдава"),
-        verb("протягива", "протян"), verb("получа", "получ"), verb("да", "дава"),
-        verb("вкладыва", "влож"), verb("клад", "кла", "полож", "лож"),
-        verb("опуска"), verb("помеща"),
-    )),
-    "deliver_item": "|".join((
-        verb("принима", "приня", "прим"), verb("забира", "забер", "забра", "забир"),
-        verb("получа", "получ"), verb("переда", "передава"), verb("вруч", "вруча"),
-    )),
-    "present_item": "|".join((
-        verb("сверя", "свер"), verb("проверя", "провер"), verb("осматрива", "осмотр"),
-        verb("подтвержда", "подтверд"), verb("предъявля", "предъяв", "предъявл"),
-    )),
-    "report": "|".join((
-        verb("принима", "приня", "прим"), verb("подтвержда", "подтверд"),
-        verb("выслушива", "выслуша"), verb("докладыва", "долож"),
-    )),
+    "receive_item": verb_families(
+        "вручать", "передавать", "отдавать", "протягивать", "получать", "давать",
+        "вкладывать", "класть", "положить", "ложить", "опускать", "помещать",
+    ),
+    "deliver_item": verb_families(
+        "принимать", "забирать", "забрать", "получать", "передавать", "вручать",
+    ),
+    "present_item": verb_families("сверять", "проверять", "осматривать", "подтверждать", "предъявлять"),
+    "report": verb_families("принимать", "подтверждать", "выслушивать", "докладывать"),
 }
 EVENT_TYPES = {*NPC_EVENTS, "visit", "check_passed", "defeat"}
 
 # Формы согласия — одни и на «принимаю», и на «не принимаю».
 # «Беру» — про меч, «берусь» — про поручение: возвратные формы отдельно.
 ACCEPT_FORMS = "|".join((
-    verb1("принима"), r"прим(?:у|ем)", r"принял(?:а|и)?",
-    verb1("соглаша"), r"соглашусь", r"согласимся", r"согласил(?:ся|ась|ись)",
+    verb_family("принимать", verb1), r"прим(?:у|ем)", r"принял(?:а|и)?",
+    verb_family("соглашаться", verb1), r"соглашусь", r"согласимся", r"согласил(?:ся|ась|ись)",
     r"соглас(?:ен|на|но|ны)", r"бер(?:усь|ёмся|емся|ёшься|ешься|ётся|ется|утся|ись|итесь)",
     r"брал(?:ся|ась|ись)", r"взял(?:ся|ась|ись)",
 ))
 UNCONFIRMED = re.compile(
-    r"\b(?:если|возможно|якобы|мог\w*|уже)\b|\bне\s+(?:" + ACCEPT_FORMS + "|" + "|".join((
-        verb("принима", "приня", "прим"), verb("вруч", "вруча"), verb("переда", "передава"),
-        verb("проверя", "провер"), verb("подтвержда", "подтвер"), verb("отда", "отдава"),
-        verb("получа", "получ"), verb("да", "дава"),
-    )) + r")\b",
+    r"\b(?:если|возможно|якобы|мог\w*|уже)\b|\bне\s+(?:" + ACCEPT_FORMS + "|" + verb_families(
+        "принимать", "вручать", "передавать", "проверять", "подтверждать", "отдавать", "получать", "давать",
+    ) + r")\b",
     re.I,
 )
 ACCEPT_INTENT = re.compile(r"\b(?:" + ACCEPT_FORMS + r")\b", re.I)
 IN_HAND = r"(?:в|на) (?:(?:твою|вашу|раскрытую|протянутую|открытую) ){0,2}(?:руку|ладонь|руки)"
 HAND_DESTINATION = r"(?:тебе|вам|" + IN_HAND + r")"
-PUT_ITEM = "|".join((
-    verb("кла", "клад"), verb("полож"), verb("опуска"), verb("помеща"),
-))
+PUT_ITEM = verb_families("класть", "положить", "опускать", "помещать")
 RECEIPT_ACTION = re.compile(r"\b(?:" + NPC_EVENTS["receive_item"] + r")\b(.*)", re.I)
 TRANSFER_SUBJECT = re.compile(
     r"^[\s*—–-]*(?P<actor>[^:«»,]{1,65}?)\s+"
-    r"(?:" + "|".join((
-        verb3("кива"), verb3("отвеча"), verb3("подтвержда", "подтвер"), verb3("говор"),
-        verb3("наклоня"), verb3("бер", "бра"), verb3("снима", "сня"),
-    )) + "|"
+    r"(?:" + verb_families(
+        "кивать", "отвечать", "подтверждать", "говорить", "наклоняться", "брать", "снимать", form=verb3,
+    ) + "|"
     + NPC_EVENTS["receive_item"] + "|" + NPC_EVENTS["deliver_item"] + "|"
     + NPC_EVENTS["present_item"] + r")\b", re.I,
 )
 TRANSFER_SPEAKER = re.compile(
-    r"[—–]\s*(?:" + "|".join((
-        verb3("отвеча"), verb3("подтвержда", "подтвер"), verb3("говор"),
-    )) + r")\s+(?P<actor>[^,:«»]{1,65}?)(?=\s+и\b|$)", re.I,
+    r"[—–]\s*(?:" + verb_families("отвечать", "подтверждать", "говорить", form=verb3)
+    + r")\s+(?P<actor>[^,:«»]{1,65}?)(?=\s+и\b|$)", re.I,
 )
 TRANSFER_INTRODUCTION = re.compile(
-    r"\b(?:тебя|вас)\s+" + verb3("встреча") + r"\s+(?P<actor>[^,:«»]{1,65})$", re.I,
+    r"\b(?:тебя|вас)\s+" + verb_family("встречать", verb3) + r"\s+(?P<actor>[^,:«»]{1,65})$", re.I,
 )
 TRANSFER_PRONOUN = re.compile(r"^[\s*—–-]*(?:он|она)\b", re.I)
 TAKES_ITEM = re.compile(
-    r"\b(?:" + "|".join((
-        verb3("принима", "приня", "прим"), verb3("забира", "забер", "забра", "забир"),
-        verb3("получа", "получ"),
-    )) + r")\b", re.I,
+    r"\b(?:" + verb_families("принимать", "забирать", "забрать", "получать", form=verb3) + r")\b", re.I,
 )
 TRANSFER_EVENTS = {"receive_item", "deliver_item", "present_item"}
 ACCEPT_CONFIRMATION = re.compile(
@@ -151,16 +133,19 @@ def _item_mentioned(name, evidence, managed):
 
 
 STORY_INTENT = {
-    "receive_item": "|".join((verb1("принима", "бер", "бра", "забира", "получа", "протягива"),
-                              r"прошу", r"возьм(?:у|ём|ем)")),
-    "deliver_item": "|".join((verb1("переда", "вруч", "вруча", "отда", "отдава"), verb1("доставля"))),
-    "present_item": "|".join((verb1("показыва", "покаж"), verb1("предъявля", "предъяв", "предъявл"),
-                              r"сдаю|сдам|сдаём")),
-    "report": "|".join((verb1("докладыва", "долож"), verb1("рассказыва", "расскаж"),
-                        verb1("сообща", "сообщ"), verb1("отчитыва", "отчита"))),
+    "receive_item": "|".join((
+        verb_families("принимать", "брать", "забирать", "получать", "протягивать", form=verb1),
+        r"прошу", r"возьм(?:у|ём|ем)",
+    )),
+    "deliver_item": verb_families("передавать", "вручать", "отдавать", "доставлять", form=verb1),
+    "present_item": "|".join((
+        verb_families("показывать", "предъявлять", form=verb1),
+        r"сдаю|сдам|сдаём",
+    )),
+    "report": verb_families("докладывать", "рассказывать", "сообщать", "отчитываться", form=verb1),
 }
 # «Передаёшь/вручаешь/отдаёшь» — герой отдаёт сам; третье лицо здесь не годится.
-HERO_GIVES = "|".join((verb2("переда"), verb2("вруч", "вруча"), verb2("отда", "отдава")))
+HERO_GIVES = verb_families("передавать", "вручать", "отдавать", form=verb2)
 
 
 def _received_in_story(clause, hero_name):
@@ -195,8 +180,8 @@ def _story_matches(condition, stage_text, action, clause, hero_name, managed):
     if kind == "receive_item" and not _received_in_story(clause, hero_name):
         return False
     if kind == "deliver_item" and not re.search(
-            r"\b(?:" + verb("принима", "приня", "прим", "забира", "забер", "забра", "забир",
-                             "получа", "получ") + "|" + HERO_GIVES + r")\b", clause, re.I):
+            r"\b(?:" + verb_families("принимать", "забирать", "забрать", "получать")
+            + "|" + HERO_GIVES + r")\b", clause, re.I):
         return False
     return _item_mentioned(condition["item"], action, managed)
 

@@ -39,7 +39,7 @@ from engine.content_mode import (CONSENT_REQUIRED, CONSENT_VERSION, DISCLAIMER_T
 from engine import repair
 from engine.history import dialogue_message
 from engine.memory import fold as fold_memory
-from engine.rejections import Rejections
+from engine.rejections import Rejections, note_turn_refusals
 from engine.rolls import resolve_roll, roll_dice, signed_roll  # noqa: F401
 from engine.turn_protocol import check_delta_types, payload_json
 from engine.provider import ProviderConfigError, resolve_provider
@@ -66,7 +66,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.5.9"
+APP_REVISION = "world-alpha7.6.0"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -1301,6 +1301,11 @@ def extract_state(messages, current_state, turn_id=None, result=None, *, inline_
                           fetch_delta=_capturing_fetch, rejected=refusals,
                           history_start=history_start)
     repaired = _repair_refused(updated, messages, refusals, turn_id)
+    # Alpha 7.6.0: мастер на следующем ходу должен знать, что движок отбросил. Отказ прошлого
+    # хода ехал только в журнал, который читает игрок, — и мастер уверенно говорил «у тебя их
+    # нет» про монеты, которые сам же и написал. Здесь, а не в apply_state: применение хода не
+    # должно зависеть от того, есть ли рядом сборщик отказов (см. alpha595).
+    note_turn_refusals(updated, refusals)
     _journal_turn(messages, current_state, updated, turn_id,
                   inline_snapshot if inline_delta is not None else captured.get("delta"),
                   inline_mode=inline_delta is not None, mode=mode, party_id=party_id,

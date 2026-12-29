@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from engine.combat import award_victory
 from engine.economy import COINS, coin_mentions, wallet
+from engine.morph import verb2, verb_families, verb_past
 from engine.quests import quest_name, quest_steps_open
 from engine.turn_protocol import grounded_event
 
@@ -109,11 +110,13 @@ def _apply_conditional_rewards(merged, newly_completed, outcomes, latest):
 # в тексте герой забрал двадцать серебряных, в кошельке их не было. Награда-выплата («отсчитывает
 # тебе десять серебряных») находкой не считается: её объявляет контракт квеста, а не проза.
 FIND_VERB = re.compile(
-    r"\b(?:находишь|находите|наш[её]л[аи]?|нашли|наш[её]л|"
-    r"подбираешь|подбираете|подобрал[аи]?|подобрали|"
-    r"забираешь|забираете|забрал[аи]?|забрали|"
-    r"бер[её]шь|бер[её]те|взял[аи]?|взяли|"
-    r"сгребаешь|сгребаете|сгр[её]б)\b", re.I
+    r"\b(?:" + "|".join((
+        # 2-е лицо настоящего: «находишь», «подбираешь», «берёшь», «сгребаешь».
+        verb_families("находить", "подбирать", "забирать", "брать", "сгребать", form=verb2),
+        # прошедшее: «нашёл», «нашла», «забрал», «взял», «сгрёб». Будущее
+        # («найдёшь», «возьмёшь») сюда не входит: находка — это случившееся.
+        verb_families("найти", "подобрать", "забрать", "взять", "сгрести", form=verb_past),
+    )) + r")\b", re.I
 )
 # Гипотеза, условие и обещание находкой не считаются: «если найдёшь», «награда — монеты».
 FIND_NEGATION = re.compile(r"\b(?:не|если|мог\w*|награду|награда)\b", re.I)
