@@ -1343,6 +1343,7 @@ def _ground_resource_edits(new_state, current, latest, new_character, rejected=N
     notes = collect(rejected)
     resources = new_state.pop("resource_events", {})
     resources = resources if isinstance(resources, dict) else {}
+    rejected_coins = []
     if not new_character:
         inventory_evidence = resources.get("inventory")
         wallet_evidence = resources.get("wallet")
@@ -1385,6 +1386,11 @@ def _ground_resource_edits(new_state, current, latest, new_character, rejected=N
                     notes.add(f"{coin}: кошелёк",
                               f"изменение до {new_state[coin]} не подтверждено репликой", EVIDENCE)
                     new_state.pop(coin, None)
+                    rejected_coins.append(coin)
+    if rejected_coins:
+        # Alpha 7.6.1: мастер назвал сумму, а она не сошлась с репликой — находка из
+        # реплики не засчитывается сама (см. settle_rewards).
+        resources["coin_rejected"] = rejected_coins
     return resources
 
 
@@ -1628,6 +1634,7 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
         merged, current, old_quests, outcomes=reward_outcomes, latest=latest,
         achievements=achievements, result=result, npc_outcome=npc_outcome,
         letter_rejected=letter_rejected, new_character=new_character, wallet_evidence=resources.get("wallet"),
+        coin_rejected=resources.get("coin_rejected") or (),
     )
     if last_event_id:
         merged["last_state_event_id"] = last_event_id

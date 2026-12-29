@@ -17,6 +17,7 @@ from engine.core import (
 from engine.creature import legacy_peaceful_normal as legacy_peaceful_normal
 from engine.creature import migrate_legacy_peaceful as migrate_legacy_peaceful
 from engine.creature import profile
+from engine.creature import STYLE as STYLE
 
 TEXT_FIELDS = {'description': 600, 'location': 180, 'status': 120, 'traits': 400, 'owner': 120}
 # Владелец (owner) — кому принадлежит NPC, существо или предмет: «хозяин лавки», «служитель храма».
@@ -89,6 +90,33 @@ def name_of_the_dead(entities, name):
         entry.get('kind') in ('npc', 'creature') and entity_terminal(entry)
         and any(key(alias) == key(name) for alias in entity_names(entry))
         for entry in entities)
+
+
+TRAIT_THREAT = re.compile(r'^\s*threat\s*:\s*([a-z]+)\s*$', re.I)
+TRAIT_PROFILE = re.compile(r'^\s*combat_profile\s*:\s*([a-z]+)\s*$', re.I)
+
+
+def trait_combat(patch):
+    """Класс угрозы и стиль боевого профиля, записанные строкой в traits: «threat: normal».
+
+    Мастер кладёт их в traits, а поля threat нет — боец остаётся без HP: урон по нему
+    отклоняется как «у цели нет ресурса», и опыт за победу не начисляется. Запись
+    в traits — тот же выбор мастера, просто другим полем; читаем её так же, как threat.
+    """
+    raw = patch.get('traits')
+    if isinstance(raw, str):
+        raw = re.split(r'[;,\n]', raw)
+    threat = style = None
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, str):
+            continue
+        match = TRAIT_THREAT.match(item.strip())
+        if match and match.group(1).casefold() in THREAT_HP:
+            threat = match.group(1).casefold()
+        match = TRAIT_PROFILE.match(item.strip())
+        if match and match.group(1).casefold() in STYLE:
+            style = match.group(1).casefold()
+    return threat, style
 
 
 def merge_entities(state, proposals, reply, *, previous_scene=None, survivor_id=None):
@@ -198,6 +226,11 @@ def merge_entities(state, proposals, reply, *, previous_scene=None, survivor_id=
                                   r'сопровождает|выводишь|приводишь|добралась|добрался)\b', evidence, re.I)):
             # A mention or a speech attributed to a familiar NPC does not move that NPC.
             patch = {k: v for k, v in patch.items() if k != 'location'}
+        threat_trait, style_trait = trait_combat(patch)
+        if threat_trait and not (isinstance(patch.get('threat'), str) and patch['threat'] in THREAT_HP):
+            patch = {**patch, 'threat': threat_trait}
+        if style_trait and not isinstance(patch.get('combat_profile'), dict):
+            patch = {**patch, 'combat_profile': {'style': style_trait}}
         # Защищаем только ту цель, которую урон только что оставил живой. Всем остальным
         # проза может назначить гибель: сюжетная смерть без броска — законный приём.
         # А вот отменить результат броска описанием нельзя: иначе «больше не поднимается»

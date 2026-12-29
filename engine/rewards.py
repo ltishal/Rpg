@@ -112,10 +112,12 @@ def _apply_conditional_rewards(merged, newly_completed, outcomes, latest):
 FIND_VERB = re.compile(
     r"\b(?:" + "|".join((
         # 2-е лицо настоящего: «находишь», «подбираешь», «берёшь», «сгребаешь».
-        verb_families("находить", "подбирать", "забирать", "брать", "сгребать", form=verb2),
+        verb_families("находить", "подбирать", "забирать", "брать", "сгребать", "снимать",
+                      "вытряхивать", form=verb2),
         # прошедшее: «нашёл», «нашла», «забрал», «взял», «сгрёб». Будущее
         # («найдёшь», «возьмёшь») сюда не входит: находка — это случившееся.
-        verb_families("найти", "подобрать", "забрать", "взять", "сгрести", form=verb_past),
+        verb_families("найти", "подобрать", "забрать", "взять", "сгрести", "снимать",
+                      "вытряхивать", form=verb_past),
     )) + r")\b", re.I
 )
 # Гипотеза, условие и обещание находкой не считаются: «если найдёшь», «награда — монеты».
@@ -123,7 +125,7 @@ FIND_NEGATION = re.compile(r"\b(?:не|если|мог\w*|награду|наг�
 
 
 def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievements, result,
-                   npc_outcome, letter_rejected, new_character, wallet_evidence):
+                   npc_outcome, letter_rejected, new_character, wallet_evidence, coin_rejected=()):
     # Ordinary rewards use the already recorded quest contract.
     merged["xp"] = max(0, int(current.get("xp", 0) or 0))
     paid = set(saved_keys(current.get("quest_xp_awards")))
@@ -186,14 +188,21 @@ def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievement
         award = quest_awards.get(currency, 0)
         if new_character:
             continue
-        grounded_find = (currency, proposed - balance) in found_coins
+        # Alpha 7.6.1: находка суммируется по всем предложениям реплики («6 см из кошелька,
+        # 8 см из сундука») и засчитывается, даже если новой суммы в листе нет: промпт
+        # обещает мастеру, что находку достаточно назвать в реплике с точной суммой.
+        found = sum(amount for coin, amount in found_coins if coin == currency)
+        if currency in set(coin_rejected or ()):
+            found = 0  # мастер назвал сумму, и она не сошлась с репликой — не угадываем
         if letter_rejected or controls_wallet or newly_completed or award:
             # Прибавку движок не подтверждает: награду объявляет контракт квеста, а не проза.
             # Но списание сохраняем — иначе оплата на ходу завершения квеста возвращалась
             # игроку, и «передал деньги за товар» снова расходилось с кошельком.
             merged[currency] = min(proposed, balance) + award
-        elif proposed > balance and not grounded_find:
+        elif proposed > balance and proposed - balance != found:
             merged[currency] = balance
+        elif proposed == balance and found:
+            merged[currency] = balance + found
         else:
             merged[currency] = proposed
     # Предметная награда: список названий в rewards. Раньше он только показывался в

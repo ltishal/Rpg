@@ -437,12 +437,19 @@ def evidence_ok(evidence, source, *, min_words=3):
     # не сужает. Иначе короткая законная улика вроде «Показан метеор.» отвалилась бы.
     if phrase in source:
         return True
+    # «Снаружи» в начале фразы против «снаружи» в середине реплики — та же цитата.
+    # Регистр в русском несёт только начало предложения; сравнение по нему теряло
+    # ходы, где мастер процитировал свою же фразу с большой буквы (партия 465 ходов:
+    # 77-й ход, улика «Снаружи трижды стучат в дверь: ровно, с одинаковыми паузами»).
+    phrase_folded, source_folded = phrase.casefold(), source.casefold()
+    if phrase_folded in source_folded:
+        return True
     # Послабление на пунктуацию — только для составной улики. Одно слово, которое
     # пришлось сопоставлять неточно, подтвердит что угодно.
-    words = WORD_PATTERN.findall(phrase)
+    words = WORD_PATTERN.findall(phrase_folded)
     if len(words) < min_words:
         return False
-    haystack = " " + " ".join(WORD_PATTERN.findall(source)) + " "
+    haystack = " " + " ".join(WORD_PATTERN.findall(source_folded)) + " "
     return (" " + " ".join(words) + " ") in haystack
 
 

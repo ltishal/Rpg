@@ -136,6 +136,7 @@ RECEIVE = re.compile(
             "сгребать", "сгрести", "находить", "найти", "награждать",
             "давать", "вручать", "протягивать", "подавать", "передавать", "отдавать",
             "отсчитывать", "высыпать", "платить", "возвращать", "преподносить",
+            "вытряхивать", "снимать",
         ),
         r"награда",
     )) + r")\b", re.I
@@ -271,12 +272,19 @@ def coin_change_grounded(coin, before, after, reply, evidence=None):
     if not delta:
         return True
     paid = abs(delta)
+    found = []
     for clause in clauses(reply):
-        if (coin, paid) not in coin_mentions(clause):
+        mentions = [value for name, value in coin_mentions(clause) if name == coin]
+        if delta > 0:
+            # Alpha 7.6.1: приход может быть разбит по предложениям — «6 см из кошелька» и
+            # «8 см из сундука» за один ход дают 14. Сумма предложений с глаголом получения
+            # должна сойтись с дельтой; одного совпадения суммы в предложении мало.
+            if RECEIVE.search(clause):
+                found.extend(mentions)
             continue
-        if delta < 0 or RECEIVE.search(clause):
+        if any(value == paid for value in mentions):
             return True
-    return False
+    return delta > 0 and bool(found) and sum(found) == paid
 
 TRADE_WORDS = re.compile(
     r"сто[ия]|цен|прода|куп|отда|покупа|предлага|(?:за|по)\s|[—–:]|\b(?:" + verb_families(
