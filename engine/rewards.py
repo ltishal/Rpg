@@ -103,6 +103,21 @@ def _apply_conditional_rewards(merged, newly_completed, outcomes, latest):
                     changes[key] = changes.get(key, 0) + amount
     return changes, controlled
 
+# Alpha 7.5.9: находка в прозе — это не только «находишь». Герой забирает монеты со стола,
+# берёт их из кошеля, подбирает с пола, сгребает горсть. Раньше такие реплики не считались
+# находкой: _ground_resource_edits приход принимал, а settle_rewards возвращал старый баланс —
+# в тексте герой забрал двадцать серебряных, в кошельке их не было. Награда-выплата («отсчитывает
+# тебе десять серебряных») находкой не считается: её объявляет контракт квеста, а не проза.
+FIND_VERB = re.compile(
+    r"\b(?:находишь|находите|наш[её]л[аи]?|нашли|наш[её]л|"
+    r"подбираешь|подбираете|подобрал[аи]?|подобрали|"
+    r"забираешь|забираете|забрал[аи]?|забрали|"
+    r"бер[её]шь|бер[её]те|взял[аи]?|взяли|"
+    r"сгребаешь|сгребаете|сгр[её]б)\b", re.I
+)
+# Гипотеза, условие и обещание находкой не считаются: «если найдёшь», «награда — монеты».
+FIND_NEGATION = re.compile(r"\b(?:не|если|мог\w*|награду|награда)\b", re.I)
+
 
 def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievements, result,
                    npc_outcome, letter_rejected, new_character, wallet_evidence):
@@ -149,10 +164,18 @@ def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievement
     # Purchases and exchanges already changed current. Outside them, a matched
     # coin find may add money; narration cannot directly credit a reward.
     found_coins = []
-    if grounded_event(wallet_evidence, latest):
-        for clause in re.split(r"[.!?;\n]+", wallet_evidence):
-            if (re.search(r"\b(?:находишь|находите|наш[её]л[аи]?|нашли|подбираешь|подбираете)\b", clause, re.I)
-                    and not re.search(r"\b(?:не|если|мог\w*|награду|награда)\b", clause, re.I)):
+    # Alpha 7.5.9: находку ищем в самой реплике — цитата мастера больше не единственный вход.
+    # Раньше сканировалась только resource_events.wallet, а её модель шлёт не всегда: приход
+    # отбрасывался молча, и следующий ход уверенно говорил «у тебя их нет».
+    # Но если цитата прислана, она должна находку подтверждать: «ты не находишь монеты» отменяет
+    # приход, даже когда в прозе что-то блеснуло.
+    evidence_given = isinstance(wallet_evidence, str) and bool(wallet_evidence.strip())
+    trusted = (not evidence_given
+               or (grounded_event(wallet_evidence, latest)
+                   and not FIND_NEGATION.search(wallet_evidence)))
+    if trusted:
+        for clause in re.split(r"[.!?;\n]+", latest or ""):
+            if FIND_VERB.search(clause) and not FIND_NEGATION.search(clause):
                 found_coins.extend(coin_mentions(clause))
     for currency, balance in wallet(current).items():
         proposed = merged.get(currency)

@@ -1,7 +1,7 @@
 {
-  "archive": "alpha758-full-project.zip",
+  "archive": "alpha759-full-project.zip",
   "built": "2026-12-29",
-  "app_revision": "world-alpha7.5.8",
+  "app_revision": "world-alpha7.5.9",
   "files": [
     {
       "path": ".coveragerc",
@@ -30,13 +30,13 @@
     },
     {
       "path": "README.txt",
-      "size": 434375,
-      "sha256": "1e2f43e503b686d320c26a6035a969c7e2d0126b9aa88bae3d533b0857aa9eb1"
+      "size": 438664,
+      "sha256": "b01eaf6c3005141123f93e91abd5d940fb151bf7f96ecae8e6b0be2659e351d8"
     },
     {
       "path": "app.py",
       "size": 88600,
-      "sha256": "2dd8a1d32ef27c91d81fef5925b764ed05fbda1e966afc7b202ae49a144c4056"
+      "sha256": "1ba025422ebc2c5140511ce0563a1d0acae3f3c6823fb9032add074d2483a4e3"
     },
     {
       "path": "campaign.py",
@@ -120,8 +120,8 @@
     },
     {
       "path": "engine/economy.py",
-      "size": 51905,
-      "sha256": "f65376407a8f8a7dd3aa4fa82a48b91decfcb044efb27a333302070a38c74d2d"
+      "size": 52180,
+      "sha256": "6ec097c55c7199c2cb0591fe9dcf2bd1782f3fefa6443499301dd80cedf83f3a"
     },
     {
       "path": "engine/effects.py",
@@ -200,8 +200,8 @@
     },
     {
       "path": "engine/rewards.py",
-      "size": 12611,
-      "sha256": "3229f5240a9f83785887d43188f284f0bfc271e55b21ed96a60c0c75a5c5c6e7"
+      "size": 14808,
+      "sha256": "f72f0db658c0e35b26f41492597d137f9c5ee650775641d7a38e4753521268f2"
     },
     {
       "path": "engine/rolls.py",
@@ -215,8 +215,8 @@
     },
     {
       "path": "engine/state.py",
-      "size": 125698,
-      "sha256": "251289ba3edc90ab2e0973c66d689b1878b56a2e1e9bd4746f3f2b74b7541025"
+      "size": 126336,
+      "sha256": "79f3a3a46e3bd30b1e136393c4744be22f800be7c58642558e00ca4b4ef15930"
     },
     {
       "path": "engine/story_mode.py",
@@ -301,7 +301,7 @@
     {
       "path": "requirements.txt",
       "size": 482,
-      "sha256": "67e09b21491fa0665cad6a52384d5581e00dba27ca9aa4b6bc6739b78d8e3981"
+      "sha256": "0b1d3f8c4125edaa15bbf8f93908620a6f74923863796c2ef86582bebe6490f9"
     },
     {
       "path": "ruff.toml",
@@ -345,8 +345,8 @@
     },
     {
       "path": "tests/README.md",
-      "size": 25775,
-      "sha256": "1286a51388829bb29c5422ca48bb8b53216efb93c57316af1c2ffd454f8c7c82"
+      "size": 26293,
+      "sha256": "0035754d5ba955ebb11bc330b8b46bf18f05c74be511e0d73926094567e2e121"
     },
     {
       "path": "tests/js/app_logic.test.cjs",
@@ -766,7 +766,7 @@
     {
       "path": "tests/test_alpha7435_repo_hygiene.py",
       "size": 3428,
-      "sha256": "366f001662d5965ed9661e7b0e36bc19f2b4da91531d01bd48e600ba72022bb4"
+      "sha256": "8cc447b86df485ad5a2a5bc26187f50f4dc05e245e6e55608ff57a8937b6fd61"
     },
     {
       "path": "tests/test_alpha7435_turn_hotpath.py",
@@ -899,6 +899,11 @@
       "sha256": "6b2e2f8633453a5f86c8a02be0241465fac7ca624889eae190714ac1799fc89d"
     },
     {
+      "path": "tests/test_alpha759_coin_find.py",
+      "size": 9578,
+      "sha256": "6c80fb3470069ecef7d30f62b9da57680304eaf7898b73ac6de4d74d22b9169a"
+    },
+    {
       "path": "tests/test_campaign.py",
       "size": 13931,
       "sha256": "8c0d05b4d67b382c29ce8afb3f22ca137d6c9cb2eed69e671b2890326f02e7f4"
@@ -931,7 +936,7 @@
     {
       "path": "tests/test_readme_single.py",
       "size": 2795,
-      "sha256": "f6a9a6e00a081535e8989f33fd9c4af1b8a7904c13e4e07b67f9886680b81169"
+      "sha256": "6e4ddd298be1a2267637fa828a6df3addb009c3ad96ac9fe0a2042426c81cda9"
     },
     {
       "path": "token_usage.py",
