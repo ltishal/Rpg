@@ -41,8 +41,9 @@ from engine.economy import (
     item_handoff, mentions_item, merchant_restock, merge_offers, same_item, settle_offer, trade_key,
 )
 from engine.effects import (
-    EFFECT_PROMPT, STATS, check_bonus, complete_hero_damage, control_restriction, descriptive_damage,
-    effect_context, hero_incapacitated, hp_direction_conflict, resolve_effects,
+    EFFECT_PROMPT, STATS, _pay_victory, change_pool, check_bonus, complete_hero_damage,
+    control_restriction, descriptive_damage, effect_context, hero_incapacitated,
+    hp_direction_conflict, resolve_effects,
 )
 from engine.equipment import ammo_kind, consume_ammo, equipment_spec
 from engine.quests import active_quest_items, apply_quest_events, merge_quests, reconcile_quest_transfers
@@ -946,13 +947,14 @@ def _merge_array_fields(current, new_state, merged):
 
 
 def _apply_hp_and_death(current, merged, new_state, result, rest, history, latest, new_character,
-                        event_hp=0):
+                        event_hp=0, event_max_hp=0):
     """Здоровье и смерть: hp из броска или улики, затем режим смерти и выбор исхода.
 
     Alpha 7.6.3: event_hp — изменение HP из событий хода (hp_lose / hp_gain).
+    Alpha 7.6.4: event_max_hp — изменение максимума HP (max_hp_lose / max_hp_gain).
     Порядок старшинства: бросок (rules_result) -> длинный отдых -> событие -> hp_delta из текста.
     """
-    hp_note = ""
+    hp_notes = []
     if not new_character:
         # A status line can describe old damage. Only apply a delta tied to the new narration.
         before = int(current.get("hp", 0) or 0)
@@ -967,15 +969,23 @@ def _apply_hp_and_death(current, merged, new_state, result, rest, history, lates
             for message in history[-8:]
             if message.get("role") == "assistant"
         ))
+        max_hp = current.get("max_hp", DEFAULT_STATE["max_hp"])
+        if type(event_max_hp) is int and event_max_hp:
+            # Alpha 7.6.4: максимум HP — тоже событие хода. Ниже 1 он не опускается; событие
+            # не лечит — текущий HP остаётся прежним, пока новый потолок не станет ниже него.
+            raised = max(1, int(max_hp or 0) + event_max_hp)
+            if raised != max_hp:
+                hp_notes.append(f"Событие: max HP {max_hp} -> {raised}")
+                max_hp = raised
         if applied:
             merged["hp"] = applied["hp_after"]
         elif rest == "long_rest" and before > 0:
-            merged["hp"] = current.get("max_hp", DEFAULT_STATE["max_hp"])
+            merged["hp"] = max_hp
         elif type(event_hp) is int and event_hp:
             # Alpha 7.6.3: HP задан событием хода. Движок считает итог сам, тексту для этого
             # подтверждение не нужно: «hp_lose 5» — уже механика, а не пересказ.
             merged["hp"] = before + event_hp
-            hp_note = f"Событие: HP {before} -> {merged['hp']}"
+            hp_notes.append(f"Событие: HP {before} -> {merged['hp']}")
         else:
             wrong_way = hp_direction_conflict(
                 evidence, delta,
@@ -985,13 +995,14 @@ def _apply_hp_and_death(current, merged, new_state, result, rest, history, lates
             merged["hp"] = before + delta if (type(delta) is int and grounded
                                               and not wrong_way
                                               and not (delta < 0 and descriptive_damage(evidence))) else before
-        merged["max_hp"] = current.get("max_hp", DEFAULT_STATE["max_hp"])
+        merged["max_hp"] = max_hp
     merged["hp"] = max(0, min(int(merged.get("hp", 0) or 0), int(merged.get("max_hp", 1) or 1)))
     if (not new_character and type(before) is int and merged["hp"] < before):
         damage_log.record(merged, target="hero", name=merged.get("name") or "Герой",
                           hp_before=before, hp_after=merged["hp"],
                           source=(text(evidence, 80) if isinstance(evidence, str) and evidence.strip()
-                                  else "событие хода" if type(event_hp) is int and event_hp < 0
+                                  else "событие хода" if ((type(event_hp) is int and event_hp < 0)
+                                                           or (type(event_max_hp) is int and event_max_hp < 0))
                                   else "урон по рассказу"),
                           minute=merged.get("world_minute"))
     # Смерть героя решает hp, а не проза. Правило нуля живёт отдельно от боя.
@@ -1012,7 +1023,100 @@ def _apply_hp_and_death(current, merged, new_state, result, rest, history, lates
         # предложить свой — ни полем pending_check, ни заголовком в прозе, — а пока герой
         # при смерти, любая другая проверка уступает место карточке спасброска.
         normalize_death_check(merged)
-    return hp_note
+    return hp_notes
+
+
+def _hp_event_entity(state, ref):
+    """Цель HP-события -> запись существа из world_entities (ID или {kind, name})."""
+    entities = [entry for entry in (state.get("world_entities") or []) if isinstance(entry, dict)]
+    if isinstance(ref, dict):
+        matches = [entry for entry in entities if entry.get("kind") == ref.get("kind")
+                   and world_key(entry.get("name")) == world_key(ref.get("name"))]
+        return matches[0] if len(matches) == 1 else None
+    return next((entry for entry in entities if entry.get("id") == ref), None)
+
+
+def _blocked_hp_targets(current, result, npc_outcome, ranged_target):
+    """Цели, чей HP в этом ходу уже рассчитан серверным броском: событие их не трогает."""
+    blocked = set()
+    if rules_result(current, result):
+        blocked.add("hero")
+    if npc_outcome:
+        blocked.add(npc_outcome["id"])
+    elif ranged_target:
+        blocked.add(ranged_target)
+    return blocked
+
+
+def _apply_world_hp_events(merged, events, blocked, minute):
+    """HP-события по существам мира (alpha 7.6.4): цель — не герой.
+
+    Виды hp_lose/hp_gain меняют текущий HP, max_hp_lose/max_hp_gain — потолок HP
+    (ниже 1 не опускается; упавший потолок подрезает текущий HP). Возвращает
+    (строки журнала, id затронутых существ): эффекты damage/heal по ним в этом же
+    ходу отбрасываются, чтобы удар не посчитался дважды.
+    """
+    log, touched = [], set()
+    for event in game_events.entity_hp_events(events):
+        ref = event["target"]
+        obj = _hp_event_entity(merged, ref)
+        if obj is None:
+            name = ref.get("name") if isinstance(ref, dict) else str(ref)[:60]
+            log.append(f"Отклонено: HP-событие — цель не найдена: {name}")
+            continue
+        ident = obj.get("id")
+        name = text(obj.get("name"), 80) or "цель"
+        if ident in blocked:
+            log.append(f"Отклонено: HP по «{name}» уже рассчитано броском")
+            continue
+        hp, max_hp = obj.get("hp"), obj.get("max_hp")
+        if type(hp) is not int or type(max_hp) is not int or max_hp <= 0:
+            log.append(f"Отклонено: HP-событие — у цели «{name}» нет HP")
+            continue
+        if life_state(obj) != "alive":
+            log.append(f"Отклонено: HP-событие — цель «{name}» уже выбыла из строя")
+            continue
+        kind, amount = event["kind"], event["amount"]
+        if kind in ("hp_lose", "hp_gain"):
+            before = hp
+            change_pool(obj, "hp", amount if kind == "hp_gain" else -amount)
+            after = obj.get("hp")
+            log.append(f"Событие: {name} HP {before} -> {after}")
+            if after < before:
+                damage_log.record(merged, target=ident, name=name, hp_before=before, hp_after=after,
+                                  source="событие хода", minute=minute)
+            if after == 0:
+                _pay_victory(merged, obj, before)
+        else:
+            raised = max(1, max_hp + (amount if kind == "max_hp_gain" else -amount))
+            obj["max_hp"] = raised
+            if obj.get("hp") > raised:
+                obj["hp"] = raised
+            log.append(f"Событие: {name} max HP {max_hp} -> {raised}")
+        touched.add(ident)
+    return log, touched
+
+
+def _hp_effect_targets(effect, state):
+    """id существ, чей HP меняет эффект: damage/heal по цели или drain с ресурсом hp."""
+    if not isinstance(effect, dict):
+        return set()
+    kind = effect.get("type")
+    if kind in ("damage", "heal"):
+        refs = [effect.get("target")]
+    elif kind == "drain" and effect.get("resource") == "hp":
+        refs = [effect.get("target"), effect.get("recipient")]
+    else:
+        return set()
+    targets = set()
+    for ref in refs:
+        if isinstance(ref, str):
+            targets.add(ref)
+        elif isinstance(ref, dict):
+            obj = _hp_event_entity(state, ref)
+            if obj is not None and isinstance(obj.get("id"), str):
+                targets.add(obj["id"])
+    return targets
 
 
 def _apply_level_progress(current, merged, new_state, messages, next_upgrade_level):
@@ -1113,19 +1217,7 @@ def _note_enemy_turn(merged, current, result, proposed, action):
         merged["effect_log"].append(line)
 
 
-def _hero_hp_effect(effect):
-    """Эффект, который меняет HP героя: damage/heal по цели hero или drain с ресурсом hp."""
-    if not isinstance(effect, dict):
-        return False
-    kind = effect.get("type")
-    if kind in ("damage", "heal"):
-        return effect.get("target") == "hero"
-    if kind == "drain" and effect.get("resource") == "hp":
-        return "hero" in (effect.get("target"), effect.get("recipient"))
-    return False
-
-
-def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, protected_target, effect_proposals, action, latest, rest, minute, previous_minute, plan, resolved_previous, previous_check, ammo_log, letter_log, trade_log, proposed, new_character, event_hp=0):
+def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, protected_target, effect_proposals, action, latest, rest, minute, previous_minute, plan, resolved_previous, previous_check, ammo_log, letter_log, trade_log, proposed, new_character, event_hp=0, event_targets=()):
     """Эффекты хода: урон/яды/горение, расход времени на действие, лог эффектов, карточка проверки."""
     if (npc_outcome and type(npc_outcome.get("hp_before")) is int
             and type(npc_outcome.get("hp_after")) is int
@@ -1139,17 +1231,13 @@ def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, p
         apply_character_blueprints(merged)
         merged.pop("character_setup_pending", None)
     else:
-        blocked = set()
-        if rules_result(current, result): blocked.add("hero")
-        if npc_outcome:
-            blocked.add(npc_outcome["id"])
-        elif ranged_target:
-            blocked.add(ranged_target)
+        blocked = _blocked_hp_targets(current, result, npc_outcome, ranged_target)
         effect_proposals = effect_proposals if isinstance(effect_proposals, list) else []
-        if event_hp:
-            # Alpha 7.6.3: HP героя в этом ходу задан событием. Эффекты по его HP из того же
+        if event_targets:
+            # Alpha 7.6.3–7.6.4: HP цели в этом ходу задан событием. Эффекты по её HP из того же
             # хода отбрасываем (иначе удар посчитается дважды) и не восстанавливаем урон из прозы.
-            effect_proposals = [effect for effect in effect_proposals if not _hero_hp_effect(effect)]
+            effect_proposals = [effect for effect in effect_proposals
+                                if not (_hp_effect_targets(effect, merged) & event_targets)]
         if protected_target:
             names = set(entity_names(protected_target))
             effect_proposals = [effect for effect in effect_proposals if not (
@@ -1691,14 +1779,21 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
         if not merged.get(f) and current.get(f):
             merged[f] = current[f]
     event_hp = game_events.hp_delta(events) if events and not new_character else 0
-    hp_note = _apply_hp_and_death(current, merged, new_state, result, rest, history, latest, new_character,
-                                  event_hp)
-    if hp_note:
-        event_log.append(hp_note)
+    event_max_hp = game_events.max_hp_delta(events) if events and not new_character else 0
+    event_log.extend(_apply_hp_and_death(current, merged, new_state, result, rest, history, latest,
+                                         new_character, event_hp, event_max_hp))
+    event_targets = set()
+    if events and not new_character:
+        # Alpha 7.6.4: HP-события с целью — по существам мира; бросок по той же цели старше события.
+        blocked = _blocked_hp_targets(current, result, npc_outcome, ranged_target)
+        world_notes, event_targets = _apply_world_hp_events(merged, events, blocked, minute)
+        event_log.extend(world_notes)
+        if event_hp and "hero" not in blocked:
+            event_targets.add("hero")
     _apply_level_progress(current, merged, new_state, messages, next_upgrade_level)
     _normalize_merged(current, merged)
     design_log = _apply_designs(merged, latest, action, blueprint_proposals, world_patches, equipment_receipt_story, inline_delta, new_character)
-    merged = _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, protected_target, effect_proposals, action, latest, rest, minute, previous_minute, plan, resolved_previous, previous_check, ammo_log, letter_log, trade_log, proposed_check, new_character, event_hp=event_hp)
+    merged = _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, protected_target, effect_proposals, action, latest, rest, minute, previous_minute, plan, resolved_previous, previous_check, ammo_log, letter_log, trade_log, proposed_check, new_character, event_hp=event_hp, event_targets=event_targets)
     if not new_character:
         # Alpha 7.6.3: измеряем расхождения по всем полям листа — монеты, предметы, опыт, HP.
         gaps = game_events.state_gaps(current, merged, latest)

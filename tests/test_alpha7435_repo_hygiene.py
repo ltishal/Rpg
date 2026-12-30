@@ -16,8 +16,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MANIFEST = "manifest-alpha763-full-project.json"
-ARCHIVE = "alpha763-full-project.zip"
+MANIFEST = "manifest-alpha764-full-project.json"
+ARCHIVE = "alpha764-full-project.zip"
 REMOVED = ("CHANGELOG_ALPHA_5_3_0.md", "REPORT-alpha54.md", "TEST_RESULTS.txt")
 
 

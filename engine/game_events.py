@@ -12,22 +12,29 @@
 проверяется на противоречие: если реплика обещает другую сумму, чем применил
 движок, это расхождение измеряется и записывается в журнал хода.
 """
+import json
 import re
 
-from engine.economy import COINS, RECEIVE, clauses, coin_mentions, mentions_item
+from engine.economy import COINS, RECEIVE, clauses, coin_mentions, item_handoff, mentions_item
 from engine.effects import HARM_WORDS, HEAL_WORDS
+from engine.world import KINDS
 
 COIN_KINDS = {"coin_gain": 1, "coin_spend": -1}
 ITEM_KINDS = {"item_gain", "item_lose"}
 # Alpha 7.6.3: HP героя — такое же событие хода, как монеты и предметы.
+# Alpha 7.6.4: цель HP-события может быть существом мира (target), а максимум HP меняется
+# отдельными видами max_hp_lose / max_hp_gain: HP и его потолок — разные числа.
 HP_KINDS = {"hp_lose": -1, "hp_gain": 1}
-KNOWN_KINDS = set(COIN_KINDS) | ITEM_KINDS | set(HP_KINDS) | {"xp_gain"}
+MAX_HP_KINDS = {"max_hp_lose": -1, "max_hp_gain": 1}
+HP_EVENT_KINDS = set(HP_KINDS) | set(MAX_HP_KINDS)
+KNOWN_KINDS = set(COIN_KINDS) | ITEM_KINDS | HP_EVENT_KINDS | {"xp_gain"}
 
 MAX_EVENTS = 12
 MAX_AMOUNT = 1_000_000
 MAX_XP = 500
 MAX_HP_AMOUNT = 1000
 MAX_ITEM_NAME = 90
+MAX_TARGET_NAME = 80
 
 CURRENCY_ALIASES = {
     "gold": "gold", "золото": "gold", "золотые": "gold", "зм": "gold",
@@ -42,6 +49,32 @@ def _currency(value):
     if not isinstance(value, str):
         return None
     return CURRENCY_ALIASES.get(value.strip().casefold())
+
+
+def _hp_target(value):
+    """Цель HP-события -> (цель | None, причина отказа).
+
+    None и «hero» — герой (поле target в событие не пишется); строка — точный ID существа
+    из world_entities; {kind, name} — ссылка на существо по виду и имени, как у effects.
+    """
+    if value is None:
+        return None, ""
+    if isinstance(value, str):
+        clean = " ".join(value.split())
+        if not clean or clean.casefold() == "hero":
+            return None, ""
+        if len(clean) > MAX_TARGET_NAME:
+            return None, f"цель события длиннее {MAX_TARGET_NAME} символов"
+        return clean, ""
+    if isinstance(value, dict):
+        kind = value.get("kind")
+        name = value.get("name")
+        if not isinstance(kind, str) or kind not in KINDS:
+            return None, "цель события — вид существа из world_entities"
+        if not isinstance(name, str) or not " ".join(name.split()):
+            return None, "у цели события нет имени"
+        return {"kind": kind, "name": " ".join(name.split())[:MAX_TARGET_NAME]}, ""
+    return None, "цель события — «hero», ID существа или {kind, name}"
 
 
 def normalize_event(raw):
@@ -67,11 +100,17 @@ def normalize_event(raw):
         if len(name) < 2:
             return None, "название предмета пустое"
         return {"kind": kind, "item": name}, ""
-    if kind in HP_KINDS:
+    if kind in HP_EVENT_KINDS:
         amount = raw.get("amount")
         if type(amount) is not int or not 0 < amount <= MAX_HP_AMOUNT:
             return None, f"изменение HP — целое от 1 до {MAX_HP_AMOUNT}"
-        return {"kind": kind, "amount": amount}, ""
+        target, reason = _hp_target(raw.get("target"))
+        if reason:
+            return None, reason
+        event = {"kind": kind, "amount": amount}
+        if target is not None:
+            event["target"] = target
+        return event, ""
     amount = raw.get("amount")
     if type(amount) is not int or not 0 < amount <= MAX_XP:
         return None, f"опыт — целое от 1 до {MAX_XP}"
@@ -94,7 +133,8 @@ def normalize_events(raw):
         if event is None:
             rejected.append(f"events[{index}]: {reason}")
             continue
-        key = tuple(sorted(event.items()))
+        # Цель-ссылка ({kind, name}) — словарь, поэтому ключ дедупликации — канонический JSON.
+        key = json.dumps(event, sort_keys=True, ensure_ascii=False)
         if key in seen:
             continue
         seen.add(key)
@@ -120,9 +160,23 @@ def owned_currencies(events):
 
 
 def hp_delta(events):
-    """Суммарное изменение HP героя по событиям: минус — урон, плюс — лечение."""
+    """Суммарное изменение HP героя по событиям: минус — урон, плюс — лечение.
+
+    События с целью (target) относятся к существам мира и в HP героя не входят.
+    """
     return sum(HP_KINDS[event["kind"]] * event["amount"] for event in events
-               if event["kind"] in HP_KINDS)
+               if event["kind"] in HP_KINDS and not event.get("target"))
+
+
+def max_hp_delta(events):
+    """Суммарное изменение максимума HP героя по событиям (max_hp_lose / max_hp_gain)."""
+    return sum(MAX_HP_KINDS[event["kind"]] * event["amount"] for event in events
+               if event["kind"] in MAX_HP_KINDS and not event.get("target"))
+
+
+def entity_hp_events(events):
+    """HP-события по существам мира: у них есть цель (target), отличная от героя."""
+    return [event for event in events if event["kind"] in HP_EVENT_KINDS and event.get("target")]
 
 
 def apply_wallet(merged, current, events):
@@ -248,8 +302,47 @@ def _inventory_names(inventory):
     return names
 
 
-def item_gaps(before_items, after_items, reply):
-    """Предмет появился или исчез в листе, а реплика об этом молчит."""
+def world_item_names(state):
+    """Названия предметов, которые мир знает в момент сверки.
+
+    Источники: записи-предметы в world_entities, товары на прилавках (shop_offers)
+    и награды-предметы квестов. Это список кандидатов для обратной сверки: реплика
+    вручила предмет, а в листе его нет.
+    """
+    names, seen = [], set()
+
+    def add(value):
+        if isinstance(value, str):
+            clean = " ".join(value.split())
+            key = clean.casefold()
+            if len(clean) >= 2 and key not in seen:
+                seen.add(key)
+                names.append(clean)
+
+    for entity in state.get("world_entities") or []:
+        if isinstance(entity, dict) and entity.get("kind") == "item":
+            add(entity.get("name"))
+    for offer in state.get("shop_offers") or []:
+        if isinstance(offer, dict):
+            add(offer.get("item"))
+    for quest in state.get("quests") or []:
+        rewards = quest.get("rewards") if isinstance(quest, dict) else None
+        if isinstance(rewards, dict):
+            for value in rewards.get("items") or []:
+                add(value)
+        elif isinstance(rewards, list):
+            for value in rewards:
+                add(value)
+    return names
+
+
+def item_gaps(before_items, after_items, reply, world_items=()):
+    """Предметы, разошедшиеся между репликой и листом — в обе стороны.
+
+    * лист получил или утратил предмет, а реплика о нём молчит;
+    * реплика вручила герою предмет, который мир знает (world_items: записи-предметы,
+      прилавки, награды квестов), а в листе его нет.
+    """
     before = _inventory_names(before_items)
     after = _inventory_names(after_items)
     gaps = []
@@ -259,6 +352,13 @@ def item_gaps(before_items, after_items, reply):
     for key in sorted(set(before) - set(after)):
         if not mentions_item(before[key], reply):
             gaps.append(f"предмет «{before[key]}»: лист утратил, в реплике не назван")
+    for name in world_items if isinstance(world_items, (list, tuple, set)) else ():
+        clean = " ".join(name.split()) if isinstance(name, str) else ""
+        key = clean.casefold()
+        if not clean or key in before or key in after:
+            continue
+        if item_handoff(clean, reply):
+            gaps.append(f"предмет «{clean}»: реплика вручила, в листе нет")
     return gaps
 
 
@@ -354,7 +454,8 @@ def state_gaps(before, after, reply):
     before = before if isinstance(before, dict) else {}
     after = after if isinstance(after, dict) else {}
     gaps = [(GAP_COIN, line) for line in narrative_gaps(wallet(before), wallet(after), reply)]
-    gaps += [(GAP_ITEM, line) for line in item_gaps(before.get("inventory"), after.get("inventory"), reply)]
+    gaps += [(GAP_ITEM, line) for line in item_gaps(before.get("inventory"), after.get("inventory"), reply,
+                                                    world_item_names(after))]
     gaps += [(GAP_XP, line) for line in xp_gaps(before.get("xp", 0), after.get("xp", 0), reply)]
     gaps += [(GAP_HP, line) for line in hp_gaps(before.get("hp", 0), after.get("hp", 0), reply,
                                                   before.get("name") or "")]
