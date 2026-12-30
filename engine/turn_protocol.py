@@ -10,7 +10,7 @@ END = '[[/STATE_DELTA]]'
 DELIMITERS = {START: END, '⟦STATE_DELTA⟧': '⟦/STATE_DELTA⟧'}
 MAX_DELTA_CHARS = 24000
 OBJECTS = set('scene elapsed clock_end pending_check cancel_check rest_event ability_event purchase exchange resource_events stats level_upgrade'.split())
-ARRAYS = set('schedule resolve_events reward_outcomes achievement_events quest_events facts npc_actions inventory inventory_remove item_transfers notes quests conditions relationships faction_clocks dc_modifier_reasons proficiencies skills abilities languages world_entities effects shop_offers blueprints key_events obligations'.split())
+ARRAYS = set('schedule resolve_events reward_outcomes achievement_events quest_events facts npc_actions inventory inventory_remove item_transfers notes quests conditions relationships faction_clocks dc_modifier_reasons proficiencies skills abilities languages world_entities effects shop_offers blueprints key_events obligations events'.split())
 STRINGS = set('name race class background position cover weapon_in_hand hp_event'.split())
 INTS = set('world_minute hp max_hp hp_delta gold silver copper dc_modifier'.split())
 IGNORED = set('xp xp_next level level_pending xp_event_ids quest_xp_awards quest_xp_paid_ids level_history last_state_event_id'.split())
@@ -411,6 +411,7 @@ PROTOCOL_PROMPT = '''
 Возвращай только новые изменения, подтверждённые видимой частью текущего ответа. Если ничего не изменилось, верни {}.
 Если ход сложный и не можешь надёжно сформировать полный JSON, верни null: сервер применит прежний способ обновления.
 Не показывай служебные поля в повествовании. Не придумывай результат серверного броска, HP после него, опыт и уровень.
+СОБЫТИЯ ХОДА (events): на каждое совершившееся изменение кошелька, инвентаря или опыта верни events — массив до 12 объектов: {"kind":"coin_gain","currency":"silver","amount":6}, {"kind":"coin_spend","currency":"gold","amount":2}, {"kind":"item_gain","item":"…"}, {"kind":"item_lose","item":"…"}, {"kind":"xp_gain","amount":25}. Числа — фактические, не предполагаемые; одно изменение — одно событие. Движок сам пересчитает кошелёк, инвентарь и опыт по events, поэтому в прозе называй те же числа и валюту, что в events: разных цифр в тексте и в событиях быть не должно.
 '''
 
 

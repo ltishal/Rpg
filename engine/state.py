@@ -48,7 +48,7 @@ from engine.equipment import ammo_kind, consume_ammo, equipment_spec
 from engine.quests import active_quest_items, apply_quest_events, merge_quests, reconcile_quest_transfers
 from engine.rejections import EVIDENCE, collect
 from engine.rewards import level_for_xp, settle_rewards, xp_threshold_for_level
-from engine import damage_log, key_events, obligations, relations
+from engine import damage_log, game_events, key_events, obligations, relations
 from engine.turn_protocol import (KNOWN_FIELDS, SERVER_OWNED, evidence_ok,
                                   grounded_event, validate_delta)
 from engine.world import (
@@ -1335,7 +1335,7 @@ def _apply_ammo_edits(new_state, current, resolved_ammo, shot_weapon, next_check
     return transfers, ammo_log
 
 
-def _ground_resource_edits(new_state, current, latest, new_character, rejected=None):
+def _ground_resource_edits(new_state, current, latest, new_character, rejected=None, event_owned=()):
     """Покупки, продажи, кошелёк и инвентарь: что не подтверждено репликой — отсеиваем.
 
     Возвращает resource_events (оттуда берётся wallet для settle_rewards).
@@ -1379,6 +1379,8 @@ def _ground_resource_edits(new_state, current, latest, new_character, rejected=N
                 else:
                     new_state.pop("inventory_remove", None)
             for coin in COINS:
+                if coin in event_owned:
+                    continue  # Alpha 7.6.2: итог кошелька задало событие, реплика его только описывает
                 if coin in new_state and not coin_change_grounded(
                         coin, current.get(coin, 0), new_state[coin], latest, wallet_evidence):
                     # Alpha 7.5.9: отброшенное изменение кошелька видно в журнале. Раньше сумма
@@ -1526,6 +1528,11 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
     previous_minute = campaign_minute(current)
     reward_outcomes = new_state.pop("reward_outcomes", None)
     quest_events = new_state.pop("quest_events", None)
+    # Alpha 7.6.2: структурированные события хода. Мастер объявляет, ЧТО произошло,
+    # числом; движок сам считает итог и не ищет глагол получения в прозе.
+    events, event_rejected = game_events.normalize_events(new_state.pop("events", None))
+    for line in event_rejected:
+        collect(rejected).add("events", line.split(": ", 1)[-1], EVIDENCE)
     # Alpha 7.5.6: память событий, обещания/долги и отношения — отдельными записями состояния,
     # а не общим слиянием списков: у них своя проверка улик и своё правило «не стирать старое».
     key_event_updates = new_state.pop("key_events", None)
@@ -1595,12 +1602,21 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
                                     if _item_name(item) not in transferred_names
                                     and (not isinstance(item, dict) or item.get("id") not in transferred_ids)]
     trade_log, equipment_receipt_story = _apply_trade(current, new_state, campaign_scene, entities, latest, action, new_character)
-    resources = _ground_resource_edits(new_state, current, latest, new_character, rejected)
+    resources = _ground_resource_edits(new_state, current, latest, new_character, rejected,
+                                       event_owned=game_events.owned_currencies(events))
     _apply_inventory_removals(current, new_state, history, action, latest, new_character,
                               resolved_previous, result, rejected)
     letter_rejected = bool(letter_log)
     merged, dropped, old_quests, reward_outcomes = _merge_proposed_state(
         current, new_state, next_check, letter_rejected, rejected, reward_outcomes)
+    event_log = []
+    event_owned = set()
+    if events and not new_character:
+        # Alpha 7.6.2: событие — механическая истина. Кошелёк и инвентарь считает движок,
+        # формулировка реплики на итог не влияет.
+        event_owned = game_events.owned_currencies(events)
+        event_log.extend(game_events.apply_wallet(merged, current, events))
+        event_log.extend(game_events.apply_items(merged, events, _inventory_with_ids))
     if not new_character:
         merged["key_events"] = key_events.merge_key_events(
             current.get("key_events"), key_event_updates, source=latest,
@@ -1634,8 +1650,10 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
         merged, current, old_quests, outcomes=reward_outcomes, latest=latest,
         achievements=achievements, result=result, npc_outcome=npc_outcome,
         letter_rejected=letter_rejected, new_character=new_character, wallet_evidence=resources.get("wallet"),
-        coin_rejected=resources.get("coin_rejected") or (),
+        coin_rejected=resources.get("coin_rejected") or (), event_owned=event_owned,
     )
+    if events and not new_character and not letter_rejected:
+        event_log.extend(game_events.apply_xp(merged, events))
     if last_event_id:
         merged["last_state_event_id"] = last_event_id
     # Protect core scalar values from blank/null model output.
@@ -1647,7 +1665,14 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
     _normalize_merged(current, merged)
     design_log = _apply_designs(merged, latest, action, blueprint_proposals, world_patches, equipment_receipt_story, inline_delta, new_character)
     merged = _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, protected_target, effect_proposals, action, latest, rest, minute, previous_minute, plan, resolved_previous, previous_check, ammo_log, letter_log, trade_log, proposed_check, new_character)
-    merged["effect_log"] = [*(merged.get("effect_log") or []), *design_log, *quest_notes]
+    if not new_character:
+        # Alpha 7.6.2: измеряем, где реплика обещала не то, что показал лист.
+        gaps = game_events.narrative_gaps(game_events.wallet(current), game_events.wallet(merged), latest)
+        if gaps:
+            event_log.extend(game_events.GAP_PREFIX + line for line in gaps)
+            merged["narrative_gaps"] = [*(merged.get("narrative_gaps") or []), *gaps][-20:]
+            merged["narrative_gap_count"] = int(current.get("narrative_gap_count", 0) or 0) + len(gaps)
+    merged["effect_log"] = [*event_log, *(merged.get("effect_log") or []), *design_log, *quest_notes]
     # Отчёт об отсечённом — здесь, а не в цикле слияния: лог собирается заново
     # несколькими проходами ниже, и запись из середины пропадала.
     if dropped:

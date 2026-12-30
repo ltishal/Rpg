@@ -125,7 +125,8 @@ FIND_NEGATION = re.compile(r"\b(?:не|если|мог\w*|награду|наг�
 
 
 def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievements, result,
-                   npc_outcome, letter_rejected, new_character, wallet_evidence, coin_rejected=()):
+                   npc_outcome, letter_rejected, new_character, wallet_evidence, coin_rejected=(),
+                   event_owned=()):
     # Ordinary rewards use the already recorded quest contract.
     merged["xp"] = max(0, int(current.get("xp", 0) or 0))
     paid = set(saved_keys(current.get("quest_xp_awards")))
@@ -187,6 +188,12 @@ def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievement
         proposed = proposed if type(proposed) is int else balance
         award = quest_awards.get(currency, 0)
         if new_character:
+            continue
+        if currency in set(event_owned or ()):
+            # Alpha 7.6.2: кошелёк по этой валюте посчитан из events — движок уже
+            # сложил приход и расход и не спрашивает текст. Сверху только награда
+            # контракта квеста: она приходит не из реплики.
+            merged[currency] = max(0, proposed) + award
             continue
         # Alpha 7.6.1: находка суммируется по всем предложениям реплики («6 см из кошелька,
         # 8 см из сундука») и засчитывается, даже если новой суммы в листе нет: промпт
