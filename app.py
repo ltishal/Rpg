@@ -27,7 +27,7 @@ from itsdangerous import URLSafeSerializer
 from openai import OpenAI
 
 from campaign import CANCEL_CHECK_COMMAND, CANCEL_CHECK_REPLY, active_check  # noqa: F401
-from engine.api_budget import ApiBudget, BudgetExceeded, estimated_units
+from engine.api_budget import ApiBudget, BudgetExceeded, estimated_units, limit_from_env
 from engine.brief import turn_brief
 from engine.death import (choice_catalog, death_mode_catalog, normalize_choice,  # noqa: F401
                           normalize_death_mode)  # noqa: F401
@@ -66,7 +66,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.6.5"
+APP_REVISION = "world-alpha7.6.6"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -216,10 +216,13 @@ if PARTIES.integrity != "ok":
         print("[boot] целой копии в backups/ нет или восстановление не удалось", flush=True)
 else:
     print("[boot] quick_check parties.sqlite3: ok", flush=True)
+# Alpha 7.6.6: дневного предела по умолчанию нет. Чтобы вернуть — задайте в окружении
+# API_DAILY_CALLS=3000, API_OWNER_DAILY_CALLS=150, API_DAILY_UNITS=30000000
+# (0 / off / none / пусто — снова без предела). Счётчики расходов пишутся как раньше.
 API_BUDGET = ApiBudget(SAVES_DIR / 'api_budget.sqlite3',
-    global_calls=max(1,int(os.getenv('API_DAILY_CALLS','3000'))),
-    owner_calls=max(1,int(os.getenv('API_OWNER_DAILY_CALLS','150'))),
-    global_units=max(1,int(os.getenv('API_DAILY_UNITS','30000000'))))
+    global_calls=limit_from_env('API_DAILY_CALLS'),
+    owner_calls=limit_from_env('API_OWNER_DAILY_CALLS'),
+    global_units=limit_from_env('API_DAILY_UNITS'))
 ALLOW_LEGACY_LLM = os.getenv('ALLOW_LEGACY_LLM','0') == '1'
 
 def _paid_completion(**options):
