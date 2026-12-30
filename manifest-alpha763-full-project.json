@@ -1,7 +1,7 @@
 {
-  "archive": "alpha762-full-project.zip",
+  "archive": "alpha763-full-project.zip",
   "built": "2026-12-30",
-  "app_revision": "world-alpha7.6.2",
+  "app_revision": "world-alpha7.6.3",
   "files": [
     {
       "path": ".coveragerc",
@@ -30,13 +30,13 @@
     },
     {
       "path": "README.txt",
-      "size": 453504,
-      "sha256": "732c8a330377baa5fe372fe019e1b31bd5613451f6608dcdf7d488afd3b7a496"
+      "size": 458491,
+      "sha256": "7cf0c876307c5a57b082692d9c1175ef86aaf50c2c6241f9e44ebefca943df8f"
     },
     {
       "path": "app.py",
       "size": 89260,
-      "sha256": "94beb7b8bea563a774a4e4e51e3d606a47a34977003279bf62e5bf7f4314480a"
+      "sha256": "58aaac9719da2beec5092945b6bb0bbef10b220cfbb9669f414eef67238efa9a"
     },
     {
       "path": "campaign.py",
@@ -140,8 +140,8 @@
     },
     {
       "path": "engine/game_events.py",
-      "size": 9841,
-      "sha256": "512131e5dbbeacec406aefeb66a1d252acad551ad76115bc61de23efba7bb3f4"
+      "size": 19374,
+      "sha256": "afe3ce20060f1ad0a9ddc6d6373d59378ce82d4e1d42b9a3b1258d6ff67861d1"
     },
     {
       "path": "engine/history.py",
@@ -220,8 +220,8 @@
     },
     {
       "path": "engine/state.py",
-      "size": 129773,
-      "sha256": "c8ead34239e8c3ac7e731d8361ee8c5f2067a7fa7b912a72d295bf9259779beb"
+      "size": 132122,
+      "sha256": "270ba4adaf127a0b09b4547bb0503c02161d1f54908ae40d8701fe0245d9e593"
     },
     {
       "path": "engine/story_mode.py",
@@ -235,8 +235,8 @@
     },
     {
       "path": "engine/turn_protocol.py",
-      "size": 23684,
-      "sha256": "41adf9c8502c6840e42a34bbb61164147ee1afc08c9480174222f8d6a98aee1e"
+      "size": 23958,
+      "sha256": "e8318066044fb010add64a476a5761247a1025e2b92379a3f7c25aa2c699600f"
     },
     {
       "path": "engine/turns.py",
@@ -305,8 +305,8 @@
     },
     {
       "path": "requirements.txt",
-      "size": 482,
-      "sha256": "a75a636b82495493391374303ec383c6920ac5ea03921d36d5aa6a871e5c3bdc"
+      "size": 480,
+      "sha256": "773b6beea52d276cf913521f94591cd955f78a4b272edbc6bfd4270702d73a93"
     },
     {
       "path": "ruff.toml",
@@ -350,8 +350,8 @@
     },
     {
       "path": "tests/README.md",
-      "size": 28642,
-      "sha256": "12d57ae8745f57b357285fc6bec5db262b823ae490c69c5dbcc6a1b18fa70146"
+      "size": 29308,
+      "sha256": "15e3ef9cc25a7d6e5512a249eaca13663beae0403b2654e8a94bd02961326a73"
     },
     {
       "path": "tests/js/app_logic.test.cjs",
@@ -771,7 +771,7 @@
     {
       "path": "tests/test_alpha7435_repo_hygiene.py",
       "size": 3428,
-      "sha256": "aea9730deae952af293a5eb2a72f3319459884cee141c7eb245d59b91356e7db"
+      "sha256": "cb4d94523cd7728fbe1bae9ffff030d81bbbd108e999819da6cf8d09dcf1f243"
     },
     {
       "path": "tests/test_alpha7435_turn_hotpath.py",
@@ -929,6 +929,11 @@
       "sha256": "a1a2e6129a3c62d4e59c5559c98b3b00ae2d05e0402f9a2cb1658ad975bc6daa"
     },
     {
+      "path": "tests/test_alpha763_hp_events_and_gap_report.py",
+      "size": 15822,
+      "sha256": "12a34f060e528ca5f026d84210fefdf645a4eca368acbe5384ef4195c7e5b5db"
+    },
+    {
       "path": "tests/test_campaign.py",
       "size": 13931,
       "sha256": "8c0d05b4d67b382c29ce8afb3f22ca137d6c9cb2eed69e671b2890326f02e7f4"
@@ -961,7 +966,7 @@
     {
       "path": "tests/test_readme_single.py",
       "size": 2797,
-      "sha256": "1a68a707ed89e104dfa16e212fefdec79fea5c0d62a0ac3f2d619a30caccf087"
+      "sha256": "250981eb43cc437b77af0fdf7d1360b6cdfbab3290b7e11b4a68f65ef022682f"
     },
     {
       "path": "token_usage.py",
@@ -1042,6 +1047,11 @@
       "path": "tools/compare_inputs.py",
       "size": 3172,
       "sha256": "1b65212437b86fde10f76169c86d8ec7ecfebc99a2dd60b550c56d6385bb7f50"
+    },
+    {
+      "path": "tools/gap_report.py",
+      "size": 3678,
+      "sha256": "2078d1a089e8a96b90101094cc22a353f300c77b10df7cf4011052606fb44184"
     },
     {
       "path": "tools/load_test.py",

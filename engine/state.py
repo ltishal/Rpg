@@ -945,8 +945,14 @@ def _merge_array_fields(current, new_state, merged):
             entities=merged.get("world_entities") or current.get("world_entities"))
 
 
-def _apply_hp_and_death(current, merged, new_state, result, rest, history, latest, new_character):
-    """Здоровье и смерть: hp из броска или улики, затем режим смерти и выбор исхода."""
+def _apply_hp_and_death(current, merged, new_state, result, rest, history, latest, new_character,
+                        event_hp=0):
+    """Здоровье и смерть: hp из броска или улики, затем режим смерти и выбор исхода.
+
+    Alpha 7.6.3: event_hp — изменение HP из событий хода (hp_lose / hp_gain).
+    Порядок старшинства: бросок (rules_result) -> длинный отдых -> событие -> hp_delta из текста.
+    """
+    hp_note = ""
     if not new_character:
         # A status line can describe old damage. Only apply a delta tied to the new narration.
         before = int(current.get("hp", 0) or 0)
@@ -965,6 +971,11 @@ def _apply_hp_and_death(current, merged, new_state, result, rest, history, lates
             merged["hp"] = applied["hp_after"]
         elif rest == "long_rest" and before > 0:
             merged["hp"] = current.get("max_hp", DEFAULT_STATE["max_hp"])
+        elif type(event_hp) is int and event_hp:
+            # Alpha 7.6.3: HP задан событием хода. Движок считает итог сам, тексту для этого
+            # подтверждение не нужно: «hp_lose 5» — уже механика, а не пересказ.
+            merged["hp"] = before + event_hp
+            hp_note = f"Событие: HP {before} -> {merged['hp']}"
         else:
             wrong_way = hp_direction_conflict(
                 evidence, delta,
@@ -979,7 +990,9 @@ def _apply_hp_and_death(current, merged, new_state, result, rest, history, lates
     if (not new_character and type(before) is int and merged["hp"] < before):
         damage_log.record(merged, target="hero", name=merged.get("name") or "Герой",
                           hp_before=before, hp_after=merged["hp"],
-                          source=text(evidence, 80) if isinstance(evidence, str) and evidence.strip() else "урон по рассказу",
+                          source=(text(evidence, 80) if isinstance(evidence, str) and evidence.strip()
+                                  else "событие хода" if type(event_hp) is int and event_hp < 0
+                                  else "урон по рассказу"),
                           minute=merged.get("world_minute"))
     # Смерть героя решает hp, а не проза. Правило нуля живёт отдельно от боя.
     if not new_character:
@@ -999,6 +1012,7 @@ def _apply_hp_and_death(current, merged, new_state, result, rest, history, lates
         # предложить свой — ни полем pending_check, ни заголовком в прозе, — а пока герой
         # при смерти, любая другая проверка уступает место карточке спасброска.
         normalize_death_check(merged)
+    return hp_note
 
 
 def _apply_level_progress(current, merged, new_state, messages, next_upgrade_level):
@@ -1099,7 +1113,19 @@ def _note_enemy_turn(merged, current, result, proposed, action):
         merged["effect_log"].append(line)
 
 
-def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, protected_target, effect_proposals, action, latest, rest, minute, previous_minute, plan, resolved_previous, previous_check, ammo_log, letter_log, trade_log, proposed, new_character):
+def _hero_hp_effect(effect):
+    """Эффект, который меняет HP героя: damage/heal по цели hero или drain с ресурсом hp."""
+    if not isinstance(effect, dict):
+        return False
+    kind = effect.get("type")
+    if kind in ("damage", "heal"):
+        return effect.get("target") == "hero"
+    if kind == "drain" and effect.get("resource") == "hp":
+        return "hero" in (effect.get("target"), effect.get("recipient"))
+    return False
+
+
+def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, protected_target, effect_proposals, action, latest, rest, minute, previous_minute, plan, resolved_previous, previous_check, ammo_log, letter_log, trade_log, proposed, new_character, event_hp=0):
     """Эффекты хода: урон/яды/горение, расход времени на действие, лог эффектов, карточка проверки."""
     if (npc_outcome and type(npc_outcome.get("hp_before")) is int
             and type(npc_outcome.get("hp_after")) is int
@@ -1120,6 +1146,10 @@ def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, p
         elif ranged_target:
             blocked.add(ranged_target)
         effect_proposals = effect_proposals if isinstance(effect_proposals, list) else []
+        if event_hp:
+            # Alpha 7.6.3: HP героя в этом ходу задан событием. Эффекты по его HP из того же
+            # хода отбрасываем (иначе удар посчитается дважды) и не восстанавливаем урон из прозы.
+            effect_proposals = [effect for effect in effect_proposals if not _hero_hp_effect(effect)]
         if protected_target:
             names = set(entity_names(protected_target))
             effect_proposals = [effect for effect in effect_proposals if not (
@@ -1128,7 +1158,7 @@ def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, p
                      or (isinstance(effect.get("target"), str) and effect["target"] in names)
                      or (isinstance(effect.get("target"), dict) and isinstance(effect["target"].get("name"), str)
                          and effect["target"]["name"] in names)))]
-        if "hero" not in blocked:
+        if "hero" not in blocked and not event_hp:
             effect_proposals = complete_hero_damage(current, action, latest, effect_proposals)
         hp_base = merged["hp"] if rest == "long_rest" else current["hp"]
         merged = resolve_effects(merged, effect_proposals, latest, minute, blocked,
@@ -1660,17 +1690,24 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
     for f in ("name", "race", "class", "background", "position"):
         if not merged.get(f) and current.get(f):
             merged[f] = current[f]
-    _apply_hp_and_death(current, merged, new_state, result, rest, history, latest, new_character)
+    event_hp = game_events.hp_delta(events) if events and not new_character else 0
+    hp_note = _apply_hp_and_death(current, merged, new_state, result, rest, history, latest, new_character,
+                                  event_hp)
+    if hp_note:
+        event_log.append(hp_note)
     _apply_level_progress(current, merged, new_state, messages, next_upgrade_level)
     _normalize_merged(current, merged)
     design_log = _apply_designs(merged, latest, action, blueprint_proposals, world_patches, equipment_receipt_story, inline_delta, new_character)
-    merged = _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, protected_target, effect_proposals, action, latest, rest, minute, previous_minute, plan, resolved_previous, previous_check, ammo_log, letter_log, trade_log, proposed_check, new_character)
+    merged = _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, protected_target, effect_proposals, action, latest, rest, minute, previous_minute, plan, resolved_previous, previous_check, ammo_log, letter_log, trade_log, proposed_check, new_character, event_hp=event_hp)
     if not new_character:
-        # Alpha 7.6.2: измеряем, где реплика обещала не то, что показал лист.
-        gaps = game_events.narrative_gaps(game_events.wallet(current), game_events.wallet(merged), latest)
+        # Alpha 7.6.3: измеряем расхождения по всем полям листа — монеты, предметы, опыт, HP.
+        gaps = game_events.state_gaps(current, merged, latest)
         if gaps:
-            event_log.extend(game_events.GAP_PREFIX + line for line in gaps)
-            merged["narrative_gaps"] = [*(merged.get("narrative_gaps") or []), *gaps][-20:]
+            event_log.extend(game_events.GAP_PREFIX + line for _kind, line in gaps)
+            merged["narrative_gaps"] = [*(merged.get("narrative_gaps") or []), *(line for _kind, line in gaps)][-20:]
+            merged["narrative_gap_log"] = [*(merged.get("narrative_gap_log") or []),
+                                           *({"kind": kind, "text": line, "minute": merged.get("world_minute")}
+                                             for kind, line in gaps)][-50:]
             merged["narrative_gap_count"] = int(current.get("narrative_gap_count", 0) or 0) + len(gaps)
     merged["effect_log"] = [*event_log, *(merged.get("effect_log") or []), *design_log, *quest_notes]
     # Отчёт об отсечённом — здесь, а не в цикле слияния: лог собирается заново
