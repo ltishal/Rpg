@@ -197,9 +197,10 @@ class EntityHpEventTest(unittest.TestCase):
         self.assertEqual(goblin(out)["hp"], 8)
         self.assertTrue(any("цель не найдена" in line for line in out["effect_log"]))
 
-    def test_entity_without_hp_rejected(self):
-        npc = {"id": "n1", "kind": "npc", "name": "Торговец", "location": "Двор", "life_state": "alive"}
-        out = turn(hero(world_entities=[npc]), "Ты обижаешь торговца.", hurt("hp_lose", 3, "n1"))
+    def test_record_without_hp_rejected(self):
+        # Alpha 7.6.5: существу (npc/creature) без HP профиль теперь выдаётся, а записи-предмету — нет.
+        item = {"id": "i1", "kind": "item", "name": "Ключ", "location": "Двор", "life_state": "alive"}
+        out = turn(hero(world_entities=[item]), "Ты ломаешь ключ.", hurt("hp_lose", 3, "i1"))
         self.assertNotIn("hp", out["world_entities"][0])
         self.assertTrue(any("нет HP" in line for line in out["effect_log"]))
 

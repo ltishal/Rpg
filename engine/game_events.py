@@ -15,8 +15,10 @@
 import json
 import re
 
-from engine.economy import COINS, RECEIVE, clauses, coin_mentions, item_handoff, mentions_item
+from engine.economy import (COINS, POSSESSION, RECEIVE, clauses, coin_mentions, item_handoff, item_key,
+                             mentions_item, same_item)
 from engine.effects import HARM_WORDS, HEAL_WORDS
+from engine.morph import word_stem
 from engine.world import KINDS
 
 COIN_KINDS = {"coin_gain": 1, "coin_spend": -1}
@@ -336,12 +338,121 @@ def world_item_names(state):
     return names
 
 
+# Alpha 7.6.5: разбор самой реплики на имена вручённых предметов — для тех, которых
+# реестр мира не знает. Существительное сразу после глагола получения или по обороту
+# владения; монеты, опыт, урон и прочие не-предметы отброшены.
+HANDOFF_CUT = frozenset((
+    "в", "во", "на", "из", "от", "у", "за", "к", "ко", "по", "под", "над", "о", "об",
+    "для", "без", "до", "через", "сквозь", "вместо", "возле", "около", "мимо", "между",
+    "перед", "при", "про", "и", "а", "но", "или", "либо", "чтобы", "что", "когда", "пока",
+    "затем", "потом", "после", "который", "которая", "которое", "которые", "где", "куда",
+    "откуда", "если", "же", "лишь", "только",
+))
+HANDOFF_LEAD = frozenset((
+    "тебе", "вам", "ему", "ей", "себе", "теперь", "же", "уж", "вот", "это", "этот", "эта",
+    "эти", "свой", "свою", "своё", "свое", "свои", "его", "её", "ее", "их", "и", "а", "но",
+    "также", "ещё", "еще", "есть",
+))
+# «с» и «со» — не часть имени предмета в начале фразы («снимаешь с пояса флягу»), но внутри
+# остаются: «кинжал с чёрной рукоятью».
+HANDOFF_REJECT = HANDOFF_CUT | frozenset(("с", "со"))
+HANDOFF_NEGATIVE = frozenset(("нет", "не", "ничего", "никакого", "никакой", "никаких"))
+HANDOFF_SKIP = frozenset(word_stem(word) for word in (
+    "опыт", "урон", "рана", "ранение", "удар", "вред", "порез", "шрам", "синяк", "травма",
+    "болезнь", "усталость", "смерть", "здоровье", "лечение", "помощь", "совет", "ответ",
+    "награда", "деньги", "монета", "золото", "серебро", "медь", "копейка", "плата", "сдача",
+    "цена", "уровень", "способность", "заклинание", "умение", "знание", "информация",
+    "новость", "весть", "сообщение", "уважение", "слава", "репутация", "подтверждение",
+    "благословение", "проклятие", "поддержка", "внимание", "вопрос", "приказ", "задание",
+    "квест", "подсказка", "предупреждение", "похвала", "благодарность", "предложение",
+    "обещание", "разрешение", "отказ", "приглашение", "выбор", "шанс", "право", "время",
+))
+HANDOFF_CURRENCY = frozenset(word_stem(word) for word in ("монета", "золотой", "серебряный", "медный", "копейка"))
+HANDOFF_WORD = r"[А-ЯЁа-яёA-Za-z][А-ЯЁа-яёA-Za-z-]*"
+HANDOFF_AFTER = re.compile(rf"\s*({HANDOFF_WORD}(?:\s+{HANDOFF_WORD}){{0,4}})")
+HANDOFF_BEFORE = re.compile(rf"({HANDOFF_WORD}(?:\s+{HANDOFF_WORD}){{0,4}})\s*$")
+HANDOFF_QUOTED = re.compile(r"\s*[«\"]([^»\"\n]{2,90})[»\"]")
+HANDOFF_NOT_SENTENCE = re.compile(r"\b(?:если|может|мог\w*\s+бы|готов\w*|позже|бы)\b", re.I)
+
+
+def _handoff_clean(phrase):
+    words = phrase.split()
+    while words and words[0].casefold() in HANDOFF_LEAD:
+        words.pop(0)
+    if not words or words[0].casefold() in HANDOFF_NEGATIVE:
+        return ""
+    cut = next((index for index, word in enumerate(words) if index and word.casefold() in HANDOFF_CUT),
+               len(words))
+    words = words[:cut]
+    if not words or words[0].casefold() in HANDOFF_REJECT:
+        return ""
+    return " ".join(words)
+
+
+def _handoff_item(name):
+    """Имя похоже на предмет: не монеты, не опыт и не урон."""
+    words = [word_stem(word) for word in item_key(name).split()]
+    if not words or any(word in HANDOFF_SKIP for word in words):
+        return False
+    if words[-1] in HANDOFF_CURRENCY or coin_mentions(name):
+        return False
+    return True
+
+
+def handed_item_names(reply):
+    """Имена предметов, которые реплика вручила герою, — даже если их нет в реестре мира.
+
+    Реестр (world_item_names) знает, что мир уже назвал; здесь читается сама реплика:
+    существительное после глагола получения («протягивает тебе серебряный ключ»,
+    «ты получаешь медальон») или по обороту владения («серебряный ключ у тебя»,
+    «кинжал теперь твой»). Монеты, опыт, урон и прочие не-предметы отброшены.
+    """
+    if not isinstance(reply, str):
+        return []
+    names, seen = [], set()
+
+    def add(value):
+        clean = " ".join(value.split())
+        key = clean.casefold()
+        if clean and key not in seen and _handoff_item(clean):
+            seen.add(key)
+            names.append(clean)
+
+    clean = re.sub(r"[*_`]", "", reply)
+    for sentence in re.split(r"[.!?;\n]+", clean):
+        if HANDOFF_NOT_SENTENCE.search(sentence):
+            continue
+        for match in RECEIVE.finditer(sentence):
+            if re.search(r"\bне\s*$", sentence[:match.start()]):
+                continue
+            rest = sentence[match.end():]
+            quoted = HANDOFF_QUOTED.match(rest)
+            if quoted:
+                add(quoted.group(1))
+                continue
+            after = HANDOFF_AFTER.match(rest)
+            if after:
+                add(_handoff_clean(after.group(1)))
+        for match in POSSESSION.finditer(sentence):
+            after = HANDOFF_AFTER.match(sentence[match.end():])
+            phrase = _handoff_clean(after.group(1)) if after else ""
+            if not phrase:
+                before = HANDOFF_BEFORE.search(sentence[:match.start()])
+                if before:
+                    phrase = _handoff_clean(before.group(1))
+            if phrase:
+                add(phrase)
+    return names
+
+
 def item_gaps(before_items, after_items, reply, world_items=()):
     """Предметы, разошедшиеся между репликой и листом — в обе стороны.
 
     * лист получил или утратил предмет, а реплика о нём молчит;
     * реплика вручила герою предмет, который мир знает (world_items: записи-предметы,
-      прилавки, награды квестов), а в листе его нет.
+      прилавки, награды квестов), а в листе его нет;
+    * реплика вручила герою предмет, которого мир не знает вовсе (alpha 7.6.5: имя
+      вычитано из самой реплики, handed_item_names), а в листе его нет.
     """
     before = _inventory_names(before_items)
     after = _inventory_names(after_items)
@@ -352,6 +463,11 @@ def item_gaps(before_items, after_items, reply, world_items=()):
     for key in sorted(set(before) - set(after)):
         if not mentions_item(before[key], reply):
             gaps.append(f"предмет «{before[key]}»: лист утратил, в реплике не назван")
+    reported = []
+
+    def owned(name):
+        return any(same_item(name, other) for other in [*before.values(), *after.values(), *reported])
+
     for name in world_items if isinstance(world_items, (list, tuple, set)) else ():
         clean = " ".join(name.split()) if isinstance(name, str) else ""
         key = clean.casefold()
@@ -359,6 +475,12 @@ def item_gaps(before_items, after_items, reply, world_items=()):
             continue
         if item_handoff(clean, reply):
             gaps.append(f"предмет «{clean}»: реплика вручила, в листе нет")
+            reported.append(clean)
+    for name in handed_item_names(reply):
+        if owned(name):
+            continue
+        gaps.append(f"предмет «{name}»: реплика вручила, в листе нет")
+        reported.append(name)
     return gaps
 
 

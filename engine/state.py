@@ -1069,13 +1069,24 @@ def _apply_world_hp_events(merged, events, blocked, minute):
         if ident in blocked:
             log.append(f"Отклонено: HP по «{name}» уже рассчитано броском")
             continue
-        hp, max_hp = obj.get("hp"), obj.get("max_hp")
-        if type(hp) is not int or type(max_hp) is not int or max_hp <= 0:
-            log.append(f"Отклонено: HP-событие — у цели «{name}» нет HP")
-            continue
         if life_state(obj) != "alive":
             log.append(f"Отклонено: HP-событие — цель «{name}» уже выбыла из строя")
             continue
+        hp, max_hp = obj.get("hp"), obj.get("max_hp")
+        if type(hp) is not int or type(max_hp) is not int or max_hp <= 0:
+            # Alpha 7.6.5: у существа нет HP — событие выдаёт ему боевой профиль по классу
+            # угрозы (combat_ready), как первый удар броском (7.4.x). Существам профиль даётся
+            # по классу угрозы; предметам и прочим записям HP не выдаётся.
+            if obj.get("kind") in ("npc", "creature"):
+                combat_ready(obj, default_threat(obj))
+                if type(obj.get("hp")) is int and type(obj.get("max_hp")) is not int:
+                    obj["max_hp"] = obj["hp"]
+                hp, max_hp = obj.get("hp"), obj.get("max_hp")
+                if type(hp) is int and type(max_hp) is int and max_hp > 0:
+                    log.append(f"Профиль: {name} — {obj.get('threat')}, HP {hp}/{max_hp}")
+            if type(hp) is not int or type(max_hp) is not int or max_hp <= 0:
+                log.append(f"Отклонено: HP-событие — у цели «{name}» нет HP")
+                continue
         kind, amount = event["kind"], event["amount"]
         if kind in ("hp_lose", "hp_gain"):
             before = hp
