@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from engine.morph import stems, verb1, verb2, verb3, verb_families, verb_family, word_stem
 from engine.turn_protocol import grounded_event
-from engine.world import entry_roles, key, npc_title_and_name, records
+from engine.world import entity_names, entry_roles, key, npc_title_and_name, records
 
 
 NPC_EVENTS = {
@@ -285,6 +285,22 @@ def _new_delivery_recipient(state, condition, action, clause, actor, evidence, s
             **({"role": next(iter(roles))} if roles else {})}
 
 
+def _npc_condition_matches(npc, condition):
+    """Участник этапа по имени или псевдониму из карточки NPC.
+
+    Мастер называет торговца в условии «Торговец пряностями», а в списке
+    существ он записан по имени («Борин»), и это имя лежит в его aliases. Раньше
+    сверялось только name, и этап «доложить» такому NPC не закрывался никогда.
+    """
+    wanted = condition.get("npc")
+    if not wanted:
+        return True
+    wanted_title, wanted_name = npc_title_and_name(wanted)
+    if wanted_title and wanted_title not in entry_roles(npc):
+        return False
+    return any(npc_title_and_name(alias)[1] == wanted_name for alias in entity_names(npc))
+
+
 def _participant(state, condition, proposal, evidence, locations, stage_text):
     roster = [npc for npc in records(state) if npc.get("kind") == "npc"]
     known_ids = {npc["id"] for npc in roster}
@@ -305,10 +321,7 @@ def _participant(state, condition, proposal, evidence, locations, stage_text):
                 and (not stored_id or unresolved_id or npc["id"] == stored_id)
                 and (not unresolved_id or condition.get("npc")
                      or _mentioned(npc_title_and_name(npc["name"])[1], stage_text))
-                and (not condition.get("npc") or npc_title_and_name(npc["name"])[1]
-                     == npc_title_and_name(condition["npc"])[1])
-                and (not npc_title_and_name(condition.get("npc"))[0]
-                     or npc_title_and_name(condition["npc"])[0] in entry_roles(npc))
+                and _npc_condition_matches(npc, condition)
                 # Роль, которой нет в NPC_ROLES («начальник караула»), движок разобрать
                 # не может — раньше это навсегда исключало NPC из кандидатов. Неизвестная
                 # роль значит «роль не уточнена», а не «не подходит».
