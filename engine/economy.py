@@ -296,6 +296,30 @@ TRADE_NEGATION = re.compile(
         "продавать", "покупать", "отдавать", "передавать", "вручать", "давать",
     ) + r")\b", re.I
 )
+CHANGE_WORD = re.compile(r"\bсдач\w*", re.I)
+
+
+def change_price(evidence, currency):
+    """Цена, выведенная из платы и сдачи: «принимает 1 золотой … 4 серебряных сдачи» — 6 см.
+
+    Мастер часто называет не цену, а плату и сдачу. Раньше такая сделка
+    отклонялась целиком, хотя размен уже прошёл: герой отдавал золотой,
+    получал сдачу и оставался без товара.
+    """
+    if currency not in COINS or not CHANGE_WORD.search(evidence):
+        return None
+    amounts = coin_mentions(evidence)
+    paid = [(coin, value) for coin, value in amounts if coin != currency]
+    change = [value for coin, value in amounts if coin == currency]
+    if len(paid) != 1 or len(change) != 1:
+        return None
+    coin, count = paid[0]
+    total = count * COINS[coin][1] - change[0] * COINS[currency][1]
+    if total <= 0 or total % COINS[currency][1]:
+        return None
+    return total // COINS[currency][1]
+
+
 def trade_evidence(proposal, reply, *, quantity=1):
     if not grounded(proposal, reply): return False
     evidence=proposal['evidence'].casefold().replace('ё','е')
@@ -304,7 +328,13 @@ def trade_evidence(proposal, reply, *, quantity=1):
     stated = {n for coin, n in coin_mentions(evidence) if coin == proposal.get('currency')}
     # Цена может быть названа за штуку, а в прозе стоять общие деньги:
     # «берёт десять серебряных» при цене 5 за два кинжала.
-    if price not in stated and not (quantity > 1 and price * quantity in stated): return False
+    if price not in stated and not (quantity > 1 and price * quantity in stated):
+        # Мастер назвал плату и сдачу вместо цены — цена из них выводится однозначно.
+        implied = change_price(evidence, proposal.get('currency'))
+        totals = {price}
+        if quantity > 1 and isinstance(price, int):
+            totals.add(price * quantity)
+        if implied is None or implied not in totals: return False
     if not TRADE_WORDS.search(evidence): return False
     if TRADE_NEGATION.search(evidence): return False
     if quantity > 1 and quantity not in {stated_stock(evidence),
@@ -789,10 +819,16 @@ BUYBACK = re.compile(
     )) + r")\b", re.I
 )
 BUYBACK_LIMIT = re.compile(rf'\bдо\s+({COUNT})\s*(?:шт\b|штук\w*|единиц\w*)', re.I)
+# Мастер называет цену выкупа и «за», и «по», а предмет ставит как после глагола
+# («выкуплю мешочек за 2 серебряных»), так и перед ним («Мешочек выкуплю за 2
+# серебряных»). Раньше годилась только форма «выкуплю <предмет> по <цена>» —
+# остальные не давали предложения вовсе, и /sell отвечал «нет такого товара».
+BUYBACK_PRICE = rf'(?:по|за)\s+{COIN_PHRASE.pattern}(?:,?\s+{BUYBACK_LIMIT.pattern})?'
 BUYBACK_QUOTE = re.compile(
-    rf'(?:^|[«"„“]|[.:!?—–]\s+)(?P<quote>{BUYBACK.pattern}\s+'
-    rf'(?P<item>[^.!?;«»"„“”\n]{{1,120}}?)\s+по\s+'
-    rf'{COIN_PHRASE.pattern}(?:,?\s+{BUYBACK_LIMIT.pattern})?)(?=\s*(?:$|[.!?»"“”]))', re.I,
+    rf'(?P<quote>'
+    rf'{BUYBACK.pattern}\s+(?P<item>[^.!?;«»"„“”\n]{{1,120}}?)\s+{BUYBACK_PRICE}'
+    rf'|(?P<item2>[^.!?;«»"„“”\n]{{1,120}}?)\s+{BUYBACK.pattern}\s+{BUYBACK_PRICE}'
+    rf')', re.I,
 )
 
 
@@ -804,7 +840,8 @@ def buyback_quotes(state, reply):
     unique_names = list(dict.fromkeys(name for name in names if isinstance(name, str)))
     quotes = []
     for match in BUYBACK_QUOTE.finditer(proof_text(reply)):
-        matches = trade_matches(unique_names, match["item"], label=lambda name: name, identifier=lambda name: None)
+        matches = trade_matches(unique_names, match["item"] or match["item2"],
+                                label=lambda name: name, identifier=lambda name: None)
         if len(matches) == 1:
             currency, price = coin_mentions(match["quote"])[0]
             quotes.append({"direction": "sell", "item": matches[0], "currency": currency,
@@ -834,7 +871,7 @@ def merge_offers(state, proposed, reply, *, action=""):
         if direction == "sell":
             if (not BUYBACK.search(evidence) or re.search(r'\bне\b', evidence, re.I)
                     or len(coin_mentions(evidence)) != 1
-                    or not re.search(rf'\bпо\s+{COIN_PHRASE.pattern}|\bза\s+(?:штук\w*|единиц\w*|кажд\w*)\b',
+                    or not re.search(rf'\b(?:по|за)\s+{COIN_PHRASE.pattern}|\bза\s+(?:штук\w*|единиц\w*|кажд\w*)\b',
                                      evidence, re.I)):
                 continue
         elif BUYBACK.search(evidence) or any(proof_text(evidence) in proof_text(line) for line in buyback_evidence):

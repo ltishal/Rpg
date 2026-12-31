@@ -56,7 +56,7 @@ from engine.world import (
     DEAD_STATES, NPC_CONTINUITY_PROMPT, WORLD_PROMPT, apply_npc_damage, bind_damage_target, combat_ready,
     damage_refusal_line, default_threat, entity_names, entry_roles, inherit_damage_target, is_present,
     key as world_key, life_state, text,
-    merge_entities, migrate_legacy_peaceful, npc_damage,
+    merge_entities, migrate_legacy_peaceful, newly_dead, npc_damage,
     restore_scene_people, sync_life, world_context,
 )
 
@@ -1758,9 +1758,13 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
                                       (campaign_scene or {}).get("location")):
             merged["inventory"].extend(_inventory_with_ids([name]))
     quest_notes = []
+    # Погибшие в этом ходу: в свободном режиме смерть приходит рассказом, без
+    # подписанного урона. Тот же список кормит этапы «победить» и опыт за победу.
+    killed = newly_dead(current.get("world_entities"), merged.get("world_entities"))
     if not letter_rejected:
         quest_notes = apply_quest_events(merged, quest_inventory, quest_events, action, latest, result, npc_outcome,
-                                         previous_location=previous_location, previous_quests=old_quests)
+                                         previous_location=previous_location, previous_quests=old_quests,
+                                         killed=killed)
     if quest_notes:
         previous_facts = {fact["id"]: fact for fact in current.get("facts") or []
                           if isinstance(fact, dict) and isinstance(fact.get("id"), str)}
@@ -1780,6 +1784,7 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
         achievements=achievements, result=result, npc_outcome=npc_outcome,
         letter_rejected=letter_rejected, new_character=new_character, wallet_evidence=resources.get("wallet"),
         coin_rejected=resources.get("coin_rejected") or (), event_owned=event_owned,
+        kills=killed,
     )
     if events and not new_character and not letter_rejected:
         event_log.extend(game_events.apply_xp(merged, events))

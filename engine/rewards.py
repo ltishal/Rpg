@@ -126,7 +126,7 @@ FIND_NEGATION = re.compile(r"\b(?:не|если|мог\w*|награду|наг�
 
 def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievements, result,
                    npc_outcome, letter_rejected, new_character, wallet_evidence, coin_rejected=(),
-                   event_owned=()):
+                   event_owned=(), kills=()):
     # Ordinary rewards use the already recorded quest contract.
     merged["xp"] = max(0, int(current.get("xp", 0) or 0))
     paid = set(saved_keys(current.get("quest_xp_awards")))
@@ -159,10 +159,19 @@ def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievement
     # Combat XP: any creature killed by the hero's own blow pays by its threat class — whether
     # it attacked first or the hero started the fight. Before, narrative damage paid only for a
     # prior hostile, so a hero who attacked first could never grow from his own kills.
+    prior_entities = {entry.get("id"): entry for entry in current.get("world_entities") or []
+                      if isinstance(entry, dict)}
+    victims = []
     if npc_outcome and npc_outcome["hp_before"] > 0 and npc_outcome["hp_after"] == 0:
-        prior_target = next((entry for entry in current.get("world_entities") or []
-                             if isinstance(entry, dict) and entry.get("id") == npc_outcome["id"]), None)
-        target = next((entry for entry in merged["world_entities"] if entry["id"] == npc_outcome["id"]), None)
+        victims.append(npc_outcome["id"])
+    # Свободный режим: существо погибает от рассказа. Раньше награду получал только
+    # подписанный урон по карточке, поэтому в свободном режиме опыт за победы был нулевым.
+    victims.extend(entry.get("id") for entry in kills or ()
+                   if isinstance(entry, dict) and entry.get("id") not in victims)
+    for victim in victims:
+        prior_target = prior_entities.get(victim)
+        target = next((entry for entry in merged["world_entities"]
+                       if isinstance(entry, dict) and entry.get("id") == victim), None)
         if prior_target and target:
             award_victory(merged, target)
     achievements_allowed = not (new_character or letter_rejected or newly_completed or quest_awards)

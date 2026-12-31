@@ -11,13 +11,20 @@
 change_pool -> write_zero_state, но award_victory никто не звал — существо
 повержено, а опыт прежний.
 """
+from engine.core import TERMINAL_LIFE, life_state
 from engine.creature import bounded_int
 from engine.crime import record_civilian_kill
 from engine.rules import VICTORY_XP
 
 
 def award_victory(state, target):
-    if target["hp"] == 0 and not target.get("combat_xp_paid"):
+    """Опыт за победу над существом.
+
+    Смерть от рассказа — тоже победа: в свободном режиме кубиков нет, hp у
+    существа может не быть вовсе, и проверка «hp == 0» молча отменяла награду.
+    """
+    dead = target.get("hp") == 0 or life_state(target) in TERMINAL_LIFE
+    if dead and not target.get("combat_xp_paid"):
         threat = target.get("threat")
         xp = VICTORY_XP.get(threat if isinstance(threat, str) else "", VICTORY_XP["normal"])
         state["xp"] = bounded_int(state.get("xp"), 0, 2_000_000_000, 0) + xp

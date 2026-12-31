@@ -119,6 +119,20 @@ def trait_combat(patch):
     return threat, style
 
 
+def newly_dead(previous, current):
+    """Существа, которые до хода были живы, а в этом ходу погибли.
+
+    В свободном режиме кубиков нет: существо умирает от рассказа, и hp у него
+    может не быть вовсе. Раньше победа признавалась только по подписанному
+    урону (hp 1 → 0), поэтому ни опыта, ни этапа «победить» в свободном режиме
+    не было. Список погибших нужен и награде, и этапам квеста.
+    """
+    alive = {e.get("id") for e in previous or []
+             if isinstance(e, dict) and e.get("id") and life_state(e) == "alive"}
+    return [e for e in current or []
+            if isinstance(e, dict) and e.get("id") in alive and life_state(e) in TERMINAL_LIFE]
+
+
 def merge_entities(state, proposals, reply, *, previous_scene=None, survivor_id=None):
     """Apply small evidence-grounded patches; identity and combat HP belong to the server."""
     result = deepcopy(records(state))

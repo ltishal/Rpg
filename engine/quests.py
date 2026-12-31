@@ -158,8 +158,63 @@ def _received_in_story(clause, hero_name):
                 or _mentioned(hero_name, handoff[1]))
 
 
-def _story_matches(condition, stage_text, action, clause, hero_name, managed):
+def _visit_matches(condition, action, clause, scene_location, locations, state):
+    """Этап «побывать в месте»: герой действительно там, а не просто упомянул место.
+
+    Сцена — единственный источник правды о том, где герой. Раньше визит закрывался
+    только явным quest_events с глаголом прибытия («прибыл», «вошёл»), а обычная
+    формулировка мастера «Лечебница — небольшая комната…» не засчитывалась никогда.
+    """
+    if state is None or locations is None:
+        return False
+    wanted = _quest_location(condition.get("location"), state, locations)
+    if not wanted or wanted != scene_location:
+        return False
+    # Отказ бывает и от героя («не вхожу»), и в реплике мастера («ты не входишь»).
+    if UNCONFIRMED.search(clause) or re.search(
+            r"\bне\s+(?:вхожу|входишь|захожу|заходишь|прихожу|приходишь|иду|идёшь|бываю|бываешь)\b",
+            clause, re.I):
+        return False
+    return _mentioned(condition.get("location"), clause) or _mentioned(condition.get("location"), action)
+
+
+def _defeat_target(target_id, stage_text, entity):
+    """Та ли это цель, которую требовал этап «победить X»."""
+    if not isinstance(entity, dict) or entity.get("kind") not in {"creature", "npc"}:
+        return False
+    name = entity.get("name") or ""
+    if target_id and (target_id == entity.get("id") or key(target_id) == key(name)
+                      or _mentioned(target_id, name)):
+        return True
+    if entity.get("kind") != "creature":
+        return False
+    # target_id мастер часто пишет выдуманной латинской меткой («cellar_rats»),
+    # которая не совпадает ни с одним id. Тогда цель узнаётся по словам самого
+    # этапа: «Зачистить подвал торговца от крыс» — это крысы в подвале.
+    return bool(stems(stage_text) & stems(name))
+
+
+def _defeat_confirmed(condition, stage_text, npc_outcome, killed):
+    """Этап «победить X»: цель действительно погибла.
+
+    В свободном режиме кубиков нет: существо умирает от рассказа, hp у него может
+    не быть вовсе. Раньше этап закрывался только точным совпадением id с подписанным
+    уроном (hp 1 → 0), то есть в свободном режиме не закрывался никогда.
+    """
+    target = _value(condition, "target_id")
+    if (npc_outcome and npc_outcome.get("id") == target
+            and npc_outcome.get("hp_before", 0) > 0 and npc_outcome.get("hp_after") == 0):
+        return True
+    return any(_defeat_target(target, stage_text, entity) for entity in killed or ())
+
+
+def _story_matches(condition, stage_text, action, clause, hero_name, managed, *,
+                   scene_location=None, locations=None, state=None, killed=None):
     kind = condition["event"]
+    if kind == "visit":
+        return _visit_matches(condition, action, clause, scene_location, locations, state)
+    if kind == "defeat":
+        return _defeat_confirmed(condition, stage_text, None, killed)
     intent = STORY_INTENT.get(kind)
     if (not intent or not re.search(r"\b(?:" + intent + r")\b", action, re.I)
             or re.search(r"\bне\s+(?:" + intent + r")\b", action, re.I)
@@ -173,10 +228,16 @@ def _story_matches(condition, stage_text, action, clause, hero_name, managed):
         return False
     if kind == "report":
         parts = re.split(r",\s*что\s+|:\s*", stage_text, maxsplit=1, flags=re.I)
-        return (len(parts) == 2 and _mentioned(parts[1].rstrip("."), action)
-                and _mentioned(parts[1].rstrip("."), clause)
-                and re.search(r"\b(?:доклад\w*|отч[её]т\w*)\b", clause, re.I)
-                and not re.search(r"\bне\b", clause, re.I))
+        if len(parts) == 2:
+            return (_mentioned(parts[1].rstrip("."), action)
+                    and _mentioned(parts[1].rstrip("."), clause)
+                    and re.search(r"\b(?:доклад\w*|отч[её]т\w*)\b", clause, re.I)
+                    and not re.search(r"\bне\b", clause, re.I))
+        # Этап без «что»: «Доложить торговцу пряностями о зачистке» — разбирать
+        # нечего, а раньше такой этап не засчитывался никогда. Доклад состоялся,
+        # если о нём говорит реплика мастера; кто именно принял — проверяет _participant.
+        return bool(re.search(r"\b(?:доклад\w*|отч[её]т\w*|рапорт\w*)\b", clause, re.I)
+                    and not re.search(r"\bне\b", clause, re.I))
     if kind == "receive_item" and not _received_in_story(clause, hero_name):
         return False
     if kind == "deliver_item" and not re.search(
@@ -238,16 +299,29 @@ def _participant(state, condition, proposal, evidence, locations, stage_text):
     expected_roles = entry_roles({"role": condition.get("role")}) if condition.get("role") else set()
     if location and location not in locations:
         return ""
-    candidates = [npc for npc in roster if key(npc.get("location")) in locations
-                  and (not location or key(npc.get("location")) == location)
-                  and (not stored_id or unresolved_id or npc["id"] == stored_id)
-                  and (not unresolved_id or condition.get("npc")
-                       or _mentioned(npc_title_and_name(npc["name"])[1], stage_text))
-                  and (not condition.get("npc") or npc_title_and_name(npc["name"])[1]
-                       == npc_title_and_name(condition["npc"])[1])
-                  and (not npc_title_and_name(condition.get("npc"))[0]
-                       or npc_title_and_name(condition["npc"])[0] in entry_roles(npc))
-                  and (not condition.get("role") or bool(expected_roles & entry_roles(npc)))]
+    def matches(npc, place):
+        return ((not place or (key(npc.get("location")) in locations
+                               and (not location or key(npc.get("location")) == location)))
+                and (not stored_id or unresolved_id or npc["id"] == stored_id)
+                and (not unresolved_id or condition.get("npc")
+                     or _mentioned(npc_title_and_name(npc["name"])[1], stage_text))
+                and (not condition.get("npc") or npc_title_and_name(npc["name"])[1]
+                     == npc_title_and_name(condition["npc"])[1])
+                and (not npc_title_and_name(condition.get("npc"))[0]
+                     or npc_title_and_name(condition["npc"])[0] in entry_roles(npc))
+                # Роль, которой нет в NPC_ROLES («начальник караула»), движок разобрать
+                # не может — раньше это навсегда исключало NPC из кандидатов. Неизвестная
+                # роль значит «роль не уточнена», а не «не подходит».
+                and (not condition.get("role") or not expected_roles
+                     or bool(expected_roles & entry_roles(npc))))
+
+    candidates = [npc for npc in roster if matches(npc, True)]
+    if not candidates and location and condition.get("npc"):
+        # Локация в карточке NPC могла устареть: мастер пишет «Начальник караула
+        # по-прежнему сидит над журналом», а в записи у него остался старый адрес,
+        # выведенный из прозы («вдоль внутренней стены»). Герой при этом там, где
+        # велит этап, а NPC назван по имени — значит, это он. Требуем ровно одного.
+        candidates = [npc for npc in roster if matches(npc, False)]
     if len(candidates) != 1:
         return ""
     npc = candidates[0]
@@ -414,7 +488,8 @@ def _clean_proposals(proposals):
             for event in proposals[:16] if isinstance(event, dict)]
 
 
-def _event_context(state, previous_inventory, previous_quests, previous_location, reply, quests):
+def _event_context(state, previous_inventory, previous_quests, previous_location, reply, quests,
+                   killed=None):
     """Всё, что один раз считается на ход: где мы, что в руках, что в игре и что сказано."""
     previous_ids = {quest.get("id") for quest in previous_quests or [] if isinstance(quest, dict)}
     managed = active_quest_items(state["quests"])
@@ -436,7 +511,7 @@ def _event_context(state, previous_inventory, previous_quests, previous_location
                if quest["status"] == "offered" and quest["id"] in previous_ids]
     return {"previous_ids": previous_ids, "managed": managed, "inventory": inventory,
             "scene_location": scene_location, "locations": locations, "owned": owned,
-            "spans": spans, "clauses": clauses, "offered": offered}
+            "spans": spans, "clauses": clauses, "offered": offered, "killed": killed or ()}
 
 
 def _accept_proposals(state, quests, context, proposals, action):
@@ -477,6 +552,16 @@ def _attempted_ids(quests, context, proposals, action, reply):
     return attempted, claimed
 
 
+def _joined_clause(reply, spans, index):
+    """Две соседние фразы одного абзаца — «X. Y» — без переноса строки между ними."""
+    if not index:
+        return ""
+    between = reply[spans[index - 1].end():spans[index].start()]
+    if "\n" in between or len(between) > 3:
+        return ""
+    return reply[spans[index - 1].start():spans[index].end()].strip()
+
+
 def _story_events(state, quests, context, action, reply, attempted, transfer_attempts):
     """Подтверждённые репликой мастера события; каждая цитата двигает только один этап."""
     clauses = context["clauses"]
@@ -501,10 +586,25 @@ def _story_events(state, quests, context, action, reply, attempted, transfer_att
             condition = stage["condition"]
             _record_delivery_proof(state, quest, stage, action, clause, previous_clause,
                                    locations, managed, inventory, owned)
-            if not _story_matches(condition, stage["text"], action, clause, state.get("name"), managed):
-                continue
+            if not _story_matches(condition, stage["text"], action, clause, state.get("name"), managed,
+                                  scene_location=scene_location, locations=locations, state=state,
+                                  killed=context["killed"]):
+                # Мастер часто разносит событие и участника по двум предложениям:
+                # «Начальник караула сидит над журналом. Выслушав доклад, он…».
+                # Одна фраза тогда не содержит и того, и другого — склеиваем соседние.
+                joined = _joined_clause(reply, spans, index)
+                if not joined or not _story_matches(condition, stage["text"], action, joined,
+                                                    state.get("name"), managed,
+                                                    scene_location=scene_location, locations=locations,
+                                                    state=state, killed=context["killed"]):
+                    continue
+                clause = joined
             attempted.add(quest["id"])
             event_type = condition["event"]
+            if event_type in {"visit", "defeat"}:
+                # Визит и победа подтверждаются состоянием мира, а не участником-NPC.
+                matches.append((quest, stage, None, clause, clause))
+                continue
             actor, evidence = (clause, clause)
             if event_type in TRANSFER_EVENTS:
                 transfer_attempts[quest["id"]] = stage["id"]
@@ -515,6 +615,13 @@ def _story_events(state, quests, context, action, reply, attempted, transfer_att
                     and re.match(r"^[«*]*\s*(?:ты\s+)?(?:" + HERO_GIVES + r")\s+(?:е[её]|его)\b", clause, re.I)):
                 evidence = reply[spans[index - 1].start():spans[index].end()].strip()
             participant = _participant(state, condition, story_proposal, actor, locations, stage["text"])
+            if not participant and event_type == "report":
+                # Доклад часто разнесён на два предложения: «Начальник караула сидит над
+                # журналом. Выслушав доклад, он…». Событие есть в одном, участник — в другом.
+                joined = _joined_clause(reply, spans, index)
+                if joined and _participant(state, condition, story_proposal, joined, locations, stage["text"]):
+                    actor = evidence = clause = joined
+                    participant = _participant(state, condition, story_proposal, actor, locations, stage["text"])
             if (index and event_type == "receive_item" and participant
                     and not _item_mentioned(condition["item"], evidence, managed)
                     and _item_mentioned(condition["item"], previous_clause, managed)
@@ -594,16 +701,18 @@ def _commit_event(state, quests, context, event, action, reply, result, npc_outc
         if (event_type == "receive_item" and re.search(r"\b" + PUT_ITEM + r"\b", evidence, re.I)
                 and not re.search(r"\b" + IN_HAND + r"\b", evidence, re.I)):
             return
-    if event_type == "visit" and not re.search(r"\b(?:прибыва\w*|вход\w*|добира\w*|оказал\w*)\b", evidence, re.I):
+    if event_type == "visit" and not (
+            re.search(r"\b(?:прибыва\w*|вход\w*|добира\w*|оказал\w*|приход\w*|приш\w*|вош\w*|"
+                      r"захож\w*|направля\w*|возвраща\w*)\b", evidence, re.I)
+            or _mentioned(condition.get("location") or "", evidence)):
         return
     if event_type == "check_passed":
         check = (result or {}).get("check") or {}
         if ((result or {}).get("success") is not True or check.get("id") != _value(event, "check_id")
                 or key(check.get("title")) != key(condition["check_title"])):
             return
-    if event_type == "defeat" and not (
-            npc_outcome and npc_outcome["id"] == condition["target_id"]
-            and npc_outcome["hp_before"] > 0 and npc_outcome["hp_after"] == 0):
+    if event_type == "defeat" and not _defeat_confirmed(
+            condition, stage["text"], npc_outcome, context["killed"]):
         return
     item_name = condition.get("item")
     if item_name:
@@ -662,13 +771,14 @@ def _unconfirmed_notes(quests, attempted, claimed, transfer_attempts, before):
 
 
 def apply_quest_events(state, previous_inventory, proposals, action, reply, result, npc_outcome, *,
-                       previous_location=None, previous_quests=None):
+                       previous_location=None, previous_quests=None, killed=None):
     """Apply confirmed events in order and commit their item effects with quest progress."""
     quests = {quest["id"]: quest for quest in state["quests"] if quest.get("event_driven") and quest.get("id")}
     if not quests:
         return []
     proposals = _clean_proposals(proposals)
-    context = _event_context(state, previous_inventory, previous_quests, previous_location, reply, quests)
+    context = _event_context(state, previous_inventory, previous_quests, previous_location, reply, quests,
+                             killed=killed)
     _accept_proposals(state, quests, context, proposals, action)
     before = {quest["id"]: (quest["status"], quest.get("current_stage", 0)) for quest in quests.values()}
     attempted, claimed = _attempted_ids(quests, context, proposals, action, reply)
