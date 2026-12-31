@@ -1074,7 +1074,7 @@ def with_combat_header(chunks, game_state):
 # видел подтверждённый результат хода. Изредка модель копирует её в собственный ответ (6 ходов
 # из 332 в журнале 7.4.25): в сохранённом ответе, окне истории и журнале её быть не должно.
 # Срезаем строку с меткой — и всё, что модель написала в ней после неё.
-from engine.history import ENGINE_TAG, strip_engine_tag  # noqa: F401 — реэкспорт для старых импортов
+from engine.history import ENGINE_TAG, strip_engine_tag, visible_result_line  # noqa: F401 — реэкспорт для старых импортов
 
 
 def stage_narration(chunks, *, party, parties, owner, request_id, action, inline_data, logger):
@@ -1304,10 +1304,11 @@ def commit_party_turn(parties, owner, party_id, revision, request_id, *,
     for event in updated.get("agenda") or []:
         if isinstance(event, dict) and event.get("no_report") and event.get("id") not in previous_events:
             details.append(f"{event['title']}: {event['outcome']}")
+    # Alpha 7.6.7: строки сверки «реплика ↔ лист» (7.4.4 «Сверка: …», 7.6.3 «Расхождение: …»)
+    # остаются в журнале движка (narrative_gap_log, damage_log, tools/gap_report.py),
+    # но игроку в подтверждённом результате не показываются.
+    effect_log = [line for line in effect_log if visible_result_line(line)]
     details.extend(effect_log)
-    # Сверка прозы с листом (7.4.4): называет мастер число HP не то, что в листе, — строка
-    # в подтверждённом результате. Движок правит только то, что распознал.
-    details.extend(damage_log.mismatch_lines(updated, reply.get("content") or ""))
     if details and state.get("race") and state.get("class") and not state.get("character_setup_pending"):
         reply["resolution"] = " · ".join(details)
     saved = parties.commit(owner, party_id, revision, request_id, updated, reply,

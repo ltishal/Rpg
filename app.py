@@ -37,7 +37,7 @@ from engine.content_mode import (CONSENT_REQUIRED, CONSENT_VERSION, DISCLAIMER_T
                                  content_mode_catalog, normalize_content_fields,  # noqa: F401
                                  normalize_content_mode)  # noqa: F401
 from engine import repair
-from engine.history import dialogue_message
+from engine.history import dialogue_message, public_messages
 from engine.memory import fold as fold_memory
 from engine.rejections import Rejections, note_turn_refusals
 from engine.rolls import resolve_roll, roll_dice, signed_roll  # noqa: F401
@@ -66,7 +66,7 @@ BASE_DIR = Path(__file__).resolve().parent
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.6.6"
+APP_REVISION = "world-alpha7.6.7"
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -1475,8 +1475,23 @@ def _tail_window(snapshot):
     return {**snapshot, "messages": messages[new_start - start:], "history_start": new_start}
 
 
+def _without_gap_lines(snapshot):
+    """Alpha 7.6.7: служебные строки сверки «реплика ↔ лист» игроку не отдаются.
+
+    Новые ходы их и не печатают (engine/turns.py), а здесь чистится уже сохранённая история,
+    чтобы «Расхождение: …» и «Сверка: …» не всплывали при перечитывании старых ходов.
+    В базе строки остаются: narrative_gap_log, damage_log, tools/gap_report.py читают их как раньше.
+    """
+    if not isinstance(snapshot, dict):
+        return snapshot
+    for key in ("messages", "appended"):
+        if key in snapshot:
+            snapshot = {**snapshot, key: public_messages(snapshot[key])}
+    return snapshot
+
+
 def _snapshot_response(snapshot):
-    snapshot = _tail_window(snapshot)
+    snapshot = _without_gap_lines(_tail_window(snapshot))
     if isinstance(snapshot, dict) and isinstance(snapshot.get("draft"), dict):
         draft = snapshot["draft"]
         snapshot = {**snapshot, "draft": {**draft, "reply": {k: v for k, v in draft["reply"].items()

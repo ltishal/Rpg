@@ -90,6 +90,7 @@ def api_party_history(party_id):
         page = _H().PARTIES.history_page(_H()._owner(), party_id, before=before, limit=limit)
     except ValueError as exc:
         return _H().jsonify({"error": str(exc)}), 400
+    page = _H()._without_gap_lines(page)
     response = _H().jsonify(page)
     response.headers["Cache-Control"] = "no-store"
     return response

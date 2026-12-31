@@ -37,6 +37,42 @@ def strip_engine_tag(content):
     return cleaned if cleaned != content else content
 
 
+# Alpha 7.6.7: «Расхождение: …» и «Сверка: …» — служебный журнал движка (narrative_gap_log,
+# damage_log, tools/gap_report.py), а не сообщение игроку. В подтверждённом результате их нет.
+HIDDEN_RESULT_PREFIXES = ("Расхождение:", "Сверка:")
+RESULT_SEPARATOR = " · "
+
+
+def visible_result_line(line):
+    """True, если строка подтверждённого результата показывается игроку."""
+    return isinstance(line, str) and not line.lstrip().startswith(HIDDEN_RESULT_PREFIXES)
+
+
+def public_resolution(resolution):
+    """Подтверждённый результат без служебных строк сверки «реплика ↔ лист»."""
+    if not isinstance(resolution, str) or not resolution:
+        return resolution
+    parts = resolution.split(RESULT_SEPARATOR)
+    visible = [part for part in parts if part.strip() and visible_result_line(part)]
+    if len(visible) == len(parts):
+        return resolution
+    return RESULT_SEPARATOR.join(visible)
+
+
+def public_messages(messages):
+    """Сообщения для показа: и старая история отдаётся без строк сверки в resolution."""
+    if not isinstance(messages, list):
+        return messages
+    result = []
+    for message in messages:
+        if isinstance(message, dict) and isinstance(message.get("resolution"), str):
+            resolution = public_resolution(message["resolution"])
+            if resolution != message["resolution"]:
+                message = {**message, "resolution": resolution}
+        result.append(message)
+    return result
+
+
 def dialogue_message(message):
     """Реплика для окна истории или None, если сообщение в диалог не входит."""
     if not isinstance(message, dict) or message.get("role") not in ("user", "assistant"):
