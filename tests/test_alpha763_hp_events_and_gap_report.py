@@ -11,6 +11,7 @@
   * tools/gap_report.py складывает счётчики по сохранённым партиям.
 """
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -287,6 +288,124 @@ class GapSummaryTest(unittest.TestCase):
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("Расхождений всего: 0", proc.stdout)
+
+
+class GapReportSqliteTest(unittest.TestCase):
+    """Alpha 7.7.3: живая партия лежит в parties.sqlite3 (таблица party, JSON в колонке state),
+    а отчёт читал только saves/*.json — на настоящих сохранениях видел ноль файлов."""
+
+    def make_db(self, path, rows):
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(str(path))
+        try:
+            db.execute(
+                "CREATE TABLE party (id TEXT PRIMARY KEY, owner TEXT NOT NULL, "
+                "revision INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, history TEXT NOT NULL, "
+                "updated_at REAL NOT NULL, summary TEXT NOT NULL DEFAULT '', folded INTEGER NOT NULL DEFAULT 0)")
+            for party_id, state in rows:
+                raw = state if isinstance(state, str) else json.dumps(state, ensure_ascii=False)
+                db.execute("INSERT INTO party(id,owner,revision,state,history,updated_at) "
+                           "VALUES (?,?,?,?,?,?)", (party_id, "owner", 1, raw, "[]", 0))
+            db.commit()
+        finally:
+            db.close()
+        return path
+
+    def run_tool(self, *args):
+        proc = subprocess.run([sys.executable, str(ROOT / "tools" / "gap_report.py"), *args],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc
+
+    def test_tool_reads_parties_from_sqlite(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.make_db(Path(directory) / "parties.sqlite3", [
+                ("p1", {"narrative_gap_count": 2,
+                        "narrative_gap_log": [{"kind": "coin", "text": "silver: реплика обещает 20, лист +6"},
+                                              {"kind": "hp", "text": "HP: реплика обещает -9, лист -5"}]}),
+                ("p2", {"name": "Пустая", "content_mode": "standard"}),          # заглушка без ходов
+                ("p3", "не json"),                                                # битая строка — не падаем
+                ("p4", {"narrative_gap_count": 1,
+                        "narrative_gap_log": [{"kind": "item", "text": "Серебряный ключ: в листе, в реплике нет"}]}),
+            ])
+            summary = json.loads(self.run_tool("--saves", directory, "--json").stdout)
+            self.assertEqual(summary["files"], 0, "JSON-файлов в папке нет")
+            self.assertEqual(summary["parties"], 4)
+            self.assertEqual(summary["states"], 2, "заглушка без ходов не считается измеренной партией")
+            self.assertEqual(summary["stubs"], 1)
+            self.assertEqual(summary["total"], 3)
+            self.assertEqual(summary["with_gaps"], 2)
+            self.assertEqual(summary["by_kind"], {"coin": 1, "hp": 1, "item": 1})
+
+    def test_tool_reads_json_and_sqlite_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "старый.json").write_text(
+                json.dumps({"state": {"narrative_gap_count": 1,
+                                      "narrative_gap_log": [{"kind": "xp", "text": "xp: лист +50"}]}},
+                           ensure_ascii=False), encoding="utf-8")
+            self.make_db(Path(directory) / "parties.sqlite3",
+                         [("p1", {"narrative_gap_count": 1,
+                                  "narrative_gap_log": [{"kind": "coin", "text": "gold: лист +3"}]})])
+            summary = json.loads(self.run_tool("--saves", directory, "--json").stdout)
+            self.assertEqual((summary["files"], summary["parties"], summary["total"]), (1, 1, 2))
+            self.assertEqual(summary["by_kind"], {"coin": 1, "xp": 1})
+
+    def test_db_flag_points_to_another_file(self):
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as elsewhere:
+            db = self.make_db(Path(elsewhere) / "другая.sqlite3",
+                              [("p1", {"narrative_gap_count": 1,
+                                       "narrative_gap_log": [{"kind": "hp", "text": "HP: лист -5"}]})])
+            summary = json.loads(self.run_tool("--saves", directory, "--db", str(db), "--json").stdout)
+            self.assertEqual((summary["files"], summary["parties"], summary["total"]), (0, 1, 1))
+
+    def test_broken_sqlite_is_not_an_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "parties.sqlite3").write_text("это не база", encoding="utf-8")
+            proc = self.run_tool("--saves", directory, "--json")
+            summary = json.loads(proc.stdout)
+            self.assertEqual((summary["parties"], summary["total"]), (0, 0))
+
+    def test_text_output_names_the_database(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.make_db(Path(directory) / "parties.sqlite3",
+                         [("p1", {"narrative_gap_count": 1,
+                                  "narrative_gap_log": [{"kind": "coin", "text": "gold: лист +3"}]})])
+            out = self.run_tool("--saves", directory).stdout
+            self.assertIn("Партий из parties.sqlite3: 1", out)
+            self.assertIn("Расхождений всего: 1", out)
+
+    def test_stubs_without_turns_are_not_measured(self):
+        """Alpha 7.7.3: пачка заготовок партии — не измеренные партии: states 0, заглушек N."""
+        with tempfile.TemporaryDirectory() as directory:
+            self.make_db(Path(directory) / "parties.sqlite3", [
+                ("p1", {"name": "Сая", "story_mode": "standard", "content_mode": "standard", "content_consent": None}),
+                ("p2", {"name": "Сая", "story_mode": "free", "content_mode": "standard", "content_consent": None}),
+            ])
+            summary = json.loads(self.run_tool("--saves", directory, "--json").stdout)
+            self.assertEqual((summary["parties"], summary["states"], summary["stubs"]), (2, 0, 2))
+            self.assertEqual(summary["total"], 0)
+            out = self.run_tool("--saves", directory).stdout
+            self.assertIn("Партий с ходами: 0; заглушек без ходов: 2", out)
+            self.assertIn("мерить не на чем", out)
+
+    def test_party_with_turns_but_no_gaps_is_counted(self):
+        """Партия с ходом в party_turn (без narrative_gap_count) — измеренная, расхождений 0."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.make_db(Path(directory) / "parties.sqlite3", [("p1", {"name": "Ива", "hp": 20})])
+            db = sqlite3.connect(str(path))
+            try:
+                db.execute("CREATE TABLE party_turn (party_id TEXT NOT NULL, id TEXT NOT NULL, "
+                           "base_revision INTEGER NOT NULL, action TEXT NOT NULL, reply TEXT NOT NULL, "
+                           "committed_revision INTEGER, staged_at REAL, PRIMARY KEY(party_id, id))")
+                db.execute("INSERT INTO party_turn(party_id,id,base_revision,action,reply,committed_revision) "
+                           "VALUES ('p1','t1',0,'осматриваюсь','Ты видишь двор.',1)")
+                db.commit()
+            finally:
+                db.close()
+            summary = json.loads(self.run_tool("--saves", directory, "--json").stdout)
+            self.assertEqual((summary["parties"], summary["states"], summary["stubs"]), (1, 1, 0))
+            self.assertEqual(summary["total"], 0)
 
 
 if __name__ == "__main__":

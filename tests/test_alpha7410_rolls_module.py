@@ -10,6 +10,7 @@ import ast
 import importlib
 import os
 import sys
+import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
@@ -50,7 +51,8 @@ def fixed_roller(*answers):
 
 def app_module():
     with patch.dict(os.environ, {"OPENAI_API_KEY": "test-only", "YANDEX_API_KEY": "",
-                                 "OPENAI_BASE_URL": "http://invalid.invalid"}):
+                                 "OPENAI_BASE_URL": "http://invalid.invalid",
+                                 "SAVES_DIR": tempfile.mkdtemp(prefix="alpha7410-")}):
         return sys.modules.get("app") or importlib.import_module("app")
 
 

@@ -40,6 +40,9 @@ def _bootstrap(argv):
     if not os.environ.get("TURN_JOURNAL"):
         os.environ["TURN_JOURNAL"] = os.path.join(
             tempfile.mkdtemp(prefix="smoke-journal-"), "turns.jsonl")
+    # Alpha 7.7.3: расход токенов smoke-прогона — туда же, а не в настоящие saves/.
+    if not os.environ.get("SAVES_DIR"):
+        os.environ["SAVES_DIR"] = tempfile.mkdtemp(prefix="smoke-saves-")
 
 
 def _state():

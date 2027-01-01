@@ -43,11 +43,12 @@ except ImportError:  # pragma: no cover - локально без установ
     HAVE_GUNICORN = False
 
 SLOWAPP = '''\
+import os
 import time
 
 
 def app(environ, start_response):
-    time.sleep(2)
+    time.sleep(float(os.environ.get("SLOWAPP_SLEEP", "2")))
     start_response("200 OK", [("Content-Type", "text/plain")])
     return [b"slow-ok"]
 '''
@@ -112,7 +113,7 @@ class GunicornConfigTest(unittest.TestCase):
 class GunicornLongRequestTest(unittest.TestCase):
     """Живой прогон: таймаут 1 с и запрос на 2 с. Sync-воркер тут умирает, gthread — нет."""
 
-    def _run(self, extra_args):
+    def _run(self, extra_args, sleep=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         work = Path(tmp.name)
@@ -121,11 +122,14 @@ class GunicornLongRequestTest(unittest.TestCase):
         log_path = work / "gunicorn.log"
         log_file = open(log_path, "w", encoding="utf-8")
         self.addCleanup(log_file.close)
+        env = dict(os.environ)
+        if sleep is not None:
+            env["SLOWAPP_SLEEP"] = str(sleep)
         # Порт 0 — gunicorn сам берёт свободный и пишет его в лог; так нет гонки за портом.
         proc = subprocess.Popen(
             [sys.executable, "-m", "gunicorn", "slowapp:app",
              "-b", "127.0.0.1:0", "--timeout", "1", *extra_args],
-            cwd=work, stdout=log_file, stderr=subprocess.STDOUT, text=True)
+            cwd=work, stdout=log_file, stderr=subprocess.STDOUT, text=True, env=env)
         self.addCleanup(self._stop, proc)
         started = time.monotonic()
         while time.monotonic() - started < 30:
@@ -143,6 +147,14 @@ class GunicornLongRequestTest(unittest.TestCase):
             return log_path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return ""
+
+    def _wait_for(self, log_path, needle, timeout=10):
+        started = time.monotonic()
+        while time.monotonic() - started < timeout:
+            if needle in self._log(log_path):
+                return True
+            time.sleep(0.05)
+        return False
 
     @staticmethod
     def _stop(proc):
@@ -168,9 +180,13 @@ class GunicornLongRequestTest(unittest.TestCase):
 
     def test_sync_worker_under_the_same_timeout_is_killed(self):
         # Контроль: тест выше падал бы и без фикса — значит, он ловит именно sync-воркер.
-        _, port, _ = self._run(["--threads", "1", "-k", "sync"])
+        # Alpha 7.7.3: запрос спит 10 с при таймауте 1 с. Раньше sleep был 2 с, и под нагрузкой
+        # (полный pytest) арбитр gunicorn не успевал проверить воркер до конца сна — запрос
+        # успевал ответить, assertRaises не срабатывал, тест падал.
+        _, port, log_path = self._run(["--threads", "1", "-k", "sync"], sleep=10)
         with self.assertRaises(urllib.error.URLError):
             urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=20)
+        self.assertTrue(self._wait_for(log_path, "WORKER TIMEOUT"), self._log(log_path)[-1500:])
 
 
 if __name__ == "__main__":

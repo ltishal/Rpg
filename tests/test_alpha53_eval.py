@@ -5,6 +5,7 @@ success while measuring nothing. So: parsing must match production, corpus expec
 must actually apply, and each scripted archetype must behave as its label claims.
 """
 import os
+import tempfile
 import unittest
 from copy import deepcopy
 from unittest.mock import patch
@@ -18,9 +19,15 @@ from eval.run import _compare, measure_extract, measure_inline, parse_json_paylo
 
 
 def production_clean_json():
-    """app.clean_json, imported the same way the route tests import app."""
+    """app.clean_json, imported the same way the route tests import app.
+
+    Alpha 7.7.3: SAVES_DIR — во временную папку. Без него первый импорт app в прогоне открывал
+    настоящие saves/parties.sqlite3 и token_usage.sqlite3, и дальше весь процесс (другие тесты
+    берут app из sys.modules) писал ходы в репозиторий.
+    """
     with patch.dict(os.environ, {"OPENAI_API_KEY": "test-only", "YANDEX_API_KEY": "",
-                                 "OPENAI_BASE_URL": "http://invalid.invalid"}):
+                                 "OPENAI_BASE_URL": "http://invalid.invalid",
+                                 "SAVES_DIR": tempfile.mkdtemp(prefix="alpha53-")}):
         import importlib
         import sys
         if "app" in sys.modules:

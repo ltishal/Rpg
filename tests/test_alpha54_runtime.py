@@ -338,6 +338,9 @@ class SmokeTest(unittest.TestCase):
     def run_smoke(self, port):
         env = {k: v for k, v in os.environ.items() if not k.startswith("OPENAI_")}
         env.pop("YANDEX_API_KEY", None)
+        # Alpha 7.7.3: smoke.py импортирует app и пишет расход токенов в SAVES_DIR; без этой
+        # строки тест клал строку stage=state, turn_id=smoke в настоящие saves/ репозитория.
+        env["SAVES_DIR"] = tempfile.mkdtemp(prefix="smoke-saves-")
         return subprocess.run(
             [sys.executable, "smoke.py", "--base-url", f"http://127.0.0.1:{port}/v1",
              "--api-key", "fake", "--model", "fake-model"],
@@ -357,6 +360,26 @@ class SmokeTest(unittest.TestCase):
         result = self.run_smoke(port)
         self.assertEqual(result.returncode, 1)
         self.assertIn("ОШИБКА", result.stdout)
+
+
+class SavesIsolationTest(unittest.TestCase):
+    """Alpha 7.7.3: прогон тестов не пишет в настоящие saves/ репозитория.
+
+    До этого первый импорт app в процессе шёл без SAVES_DIR (test_alpha53_eval и др.) и открывал
+    настоящие parties.sqlite3/token_usage.sqlite3; дальше app из sys.modules переиспользовали
+    остальные тесты — полный прогон добавлял партии и строки model_usage в репозиторий.
+    """
+
+    def test_smoke_sets_its_own_saves_dir(self):
+        import smoke
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-only"}, clear=True):
+            smoke._bootstrap([])
+            saves = Path(os.environ["SAVES_DIR"]).resolve()
+        self.assertNotEqual(saves, (ROOT / "saves").resolve())
+
+    def test_app_helpers_point_at_a_temporary_saves_dir(self):
+        module = _app()
+        self.assertNotEqual(Path(module.SAVES_DIR).resolve(), (ROOT / "saves").resolve())
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from inspect import getsource
+from unittest.mock import patch
 
 from engine.journal import (JOURNAL_SCHEMA, TurnJournal, read_entries, schema_trusted,
                             usable_entries)
@@ -55,7 +56,12 @@ class OneParserTest(unittest.TestCase):
         two accepted different inputs, which is the quietest way for a measurement to be wrong:
         it measures tolerance production does not have.
         """
-        import app
+        # Alpha 7.7.3: без SAVES_DIR импорт app открывал настоящие saves/ — тест писал в них
+        # и падал, если app ещё не импортирован соседним тестом (порядок запуска решал исход).
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-only", "YANDEX_API_KEY": "",
+                                     "OPENAI_BASE_URL": "http://invalid.invalid",
+                                     "SAVES_DIR": tempfile.mkdtemp(prefix="alpha598-")}):
+            import app
         self.assertNotIn("re.sub", getsource(app.clean_json), "копия парсера вернулась")
         for text in ('{"hp": 1,}', '```json\n{"hp": 1}\n```', 'Вот: {"hp": 1}', '{"a": [1,],}'):
             with self.subTest(text=text[:24]):

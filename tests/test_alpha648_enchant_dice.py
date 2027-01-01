@@ -7,6 +7,7 @@
 import importlib
 import os
 import sys
+import tempfile
 import unittest
 from copy import deepcopy
 from unittest.mock import patch
@@ -23,7 +24,8 @@ STATE_NOTE_PREFIX = "["  # лист состояния начинается с �
 
 def app_roll_dice():
     with patch.dict(os.environ, {"OPENAI_API_KEY": "test-only", "YANDEX_API_KEY": "",
-                                 "OPENAI_BASE_URL": "http://invalid.invalid"}):
+                                 "OPENAI_BASE_URL": "http://invalid.invalid",
+                                 "SAVES_DIR": tempfile.mkdtemp(prefix="alpha648-")}):
         module = sys.modules.get("app") or importlib.import_module("app")
     return module.roll_dice
 
