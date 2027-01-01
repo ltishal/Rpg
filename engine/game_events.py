@@ -242,10 +242,22 @@ def apply_xp(merged, events):
     return [f"Событие: опыт +{gain}"]
 
 
-def narrated_gains(reply):
+# Alpha 7.7.0: обещание награды — не выдача. «Награда — 5 золотых после доклада», «дам 5 золотых» —
+# это условие сделки; расхождение возникает только когда реплика говорит о уже полученном.
+OFFER_CLAUSE = re.compile(
+    r"\b(?:дам|даст|дадут|дашь|дадите|получишь|получите|получит|получат|сможешь|сможете|сможет|будет|будут|"
+    r"обеща\w*|предлага\w*|взамен|вознагражд\w*|после|потом|когда|если|ждёт|ждет)\b"
+    r"|\b(?:награда|плата)\s*[—–:-]",
+    re.I,
+)
+
+
+def narrated_gains(reply, receipts_only=False):
     """Сколько монет реплика обещает герою: сумма по предложениям с глаголом получения."""
     gains = {}
     for clause in clauses(reply):
+        if receipts_only and OFFER_CLAUSE.search(clause):
+            continue
         if RECEIVE.search(clause):
             for coin, amount in coin_mentions(clause):
                 gains[coin] = gains.get(coin, 0) + amount
@@ -259,7 +271,7 @@ def narrative_gaps(before, after, reply):
     говорят одно и то же. Расход не сверяется: глаголы передачи в реплике
     одинаково описывают и получение, и оплату, поэтому приход измеряется отдельно.
     """
-    gains = narrated_gains(reply)
+    gains = narrated_gains(reply, receipts_only=True)
     gaps = []
     for coin in COINS:
         delta = int(after.get(coin, 0) or 0) - int(before.get(coin, 0) or 0)
@@ -366,13 +378,44 @@ HANDOFF_SKIP = frozenset(word_stem(word) for word in (
     "благословение", "проклятие", "поддержка", "внимание", "вопрос", "приказ", "задание",
     "квест", "подсказка", "предупреждение", "похвала", "благодарность", "предложение",
     "обещание", "разрешение", "отказ", "приглашение", "выбор", "шанс", "право", "время",
+    # Alpha 7.7.0: части тела, взгляд и разговор — не предмет
+    "рука", "ладонь", "палец", "плечо", "голова", "лицо", "спина", "локоть", "кулак", "грудь", "шея", "взгляд",
+    "слово", "речь", "клятва", "присяга", "поклон", "услуга", "работа", "поручение", "заказ", "дело", "сведения",
+    "доклад", "рассказ", "донесение", "отчёт", "весточка", "согласие", "слух",
+    "показания", "возможность", "направление", "разговор", "мысль", "идея", "память",
 ))
+# слова места и направления — не предмет в руке
+HANDOFF_PLACE = frozenset(("внизу", "вверху", "внутри", "внутрь", "наверху", "рядом", "здесь", "там", "туда",
+                           "сюда", "позади", "впереди", "вокруг", "везде", "нигде", "далеко", "близко"))
+# будущее время — ещё не получено
+HANDOFF_FUTURE = frozenset(("дам", "дашь", "даст", "дадим", "дадите", "дадут", "передам", "передашь", "передаст",
+                            "передадут", "отдам", "отдашь", "отдаст", "отдадут", "получу", "получишь", "получит",
+                            "получат", "найду", "найдёшь", "найдёт", "найдут", "возьму", "возьмёшь", "возьмёт",
+                            "возьмут", "верну", "вручу", "протяну"))
 HANDOFF_CURRENCY = frozenset(word_stem(word) for word in ("монета", "золотой", "серебряный", "медный", "копейка"))
 HANDOFF_WORD = r"[А-ЯЁа-яёA-Za-z][А-ЯЁа-яёA-Za-z-]*"
 HANDOFF_AFTER = re.compile(rf"\s*({HANDOFF_WORD}(?:\s+{HANDOFF_WORD}){{0,4}})")
 HANDOFF_BEFORE = re.compile(rf"({HANDOFF_WORD}(?:\s+{HANDOFF_WORD}){{0,4}})\s*$")
 HANDOFF_QUOTED = re.compile(r"\s*[«\"]([^»\"\n]{2,90})[»\"]")
 HANDOFF_NOT_SENTENCE = re.compile(r"\b(?:если|может|мог\w*\s+бы|готов\w*|позже|бы)\b", re.I)
+
+# Alpha 7.7.0: получатель — герой. «Передаёт дежурному распоряжение», «вернулся внутрь» — не выдача герою.
+HANDOFF_SUBJECT = re.compile(r"\b(?:ты|вы|я)(?:\s+\S+){0,1}\s*$", re.I)
+HANDOFF_HERO_AFTER = re.compile(r"^\s*(?:тебе|тебя|тобой|вам|вас|твой|твоя|твоё|твое|твои|твою|твоим|твоей|твоих|ваш\w*)\b", re.I)
+HANDOFF_SECOND = re.compile(r"шь$", re.I)
+HANDOFF_VERB_TAIL = re.compile(r"(?:ла|ло|ли|лась|лось|лись|лся|ешься|ишься|ется|ются|ает|ают|ается|аются)$", re.I)
+
+
+def _hero_receives(sentence, match):
+    """Выдача адресована герою: «ты получаешь», «протягивает тебе». Действие для другого — не выдача."""
+    word = match.group(0)
+    if word.casefold() in ("давай", "давайте") or word.casefold() in HANDOFF_FUTURE:
+        return False
+    if HANDOFF_SECOND.search(word):
+        return True
+    if HANDOFF_SUBJECT.search(sentence[:match.start()]):
+        return True
+    return bool(HANDOFF_HERO_AFTER.match(sentence[match.end():]))
 
 
 def _handoff_clean(phrase):
@@ -384,7 +427,7 @@ def _handoff_clean(phrase):
     cut = next((index for index, word in enumerate(words) if index and word.casefold() in HANDOFF_CUT),
                len(words))
     words = words[:cut]
-    if not words or words[0].casefold() in HANDOFF_REJECT:
+    if not words or words[0].casefold() in HANDOFF_REJECT or words[0].casefold() in HANDOFF_PLACE:
         return ""
     return " ".join(words)
 
@@ -393,6 +436,9 @@ def _handoff_item(name):
     """Имя похоже на предмет: не монеты, не опыт и не урон."""
     words = [word_stem(word) for word in item_key(name).split()]
     if not words or any(word in HANDOFF_SKIP for word in words):
+        return False
+    first = name.split()[0].casefold()
+    if len(first) > 4 and HANDOFF_VERB_TAIL.search(first):
         return False
     if words[-1] in HANDOFF_CURRENCY or coin_mentions(name):
         return False
@@ -429,6 +475,8 @@ def handed_item_names(reply):
             quoted = HANDOFF_QUOTED.match(rest)
             if quoted:
                 add(quoted.group(1))
+                continue
+            if not _hero_receives(sentence, match):
                 continue
             after = HANDOFF_AFTER.match(rest)
             if after:
