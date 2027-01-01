@@ -1,3 +1,4 @@
+/* exported ttsLoad */
 /* Alpha 7.8.0: TTS вынесен из app.js отдельным скриптом (без сборщика).
    Классический <script> до app.js: tts/ttsSpeak/ttsStop видны app.js как глобальные.
    Требует TTS_KEY, esc, addMsg, modalEl, modalContent из app.js — к моменту вызова они уже есть. */

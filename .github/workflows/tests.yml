@@ -41,7 +41,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -q -r requirements.txt pytest pyyaml coverage ruff
 
-      # Alpha 7.8.2: пинованные версии проверяются на известные CVE при каждом прогоне.
+      # Alpha 7.8.0: пинованные версии проверяются на известные CVE при каждом прогоне.
       - name: Аудит зависимостей (pip-audit)
         run: |
           pip install -q pip-audit

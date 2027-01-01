@@ -1,4 +1,5 @@
 let messages = [], state = null, busy = false, draftTurn = null, partyRef = null, partyMemory = null;
+/* exported TTS_KEY, setDeathMode, setStoryMode, setContentMode */
 // Alpha 7.5.6: окно истории на сервере. messages — сообщения [historyStart, historyTotal).
 let historyStart = 0, historyTotal = 0;
 const chatEl = document.getElementById('chat');

@@ -20,7 +20,7 @@ module.exports = [
     rules: {
       "no-unsanitized/property": ["error", { escape: { methods: ["esc"] } }],
       "no-unsanitized/method": "error",
-      "no-unused-vars": ["warn", { args: "none" }],
+      "no-unused-vars": ["warn", { args: "none", caughtErrors: "none" }],
       "no-const-assign": "error",
       "no-dupe-keys": "error",
       "no-redeclare": "error",
