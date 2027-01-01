@@ -45,7 +45,9 @@ UX-мелочи и CI-гвардии.
     имя проверяется regex, тип — whitelist;
   * CI: pip-audit -r requirements.txt, .github/dependabot.yml, ESLint
     (no-unsanitized) для static/*.js, eval/judge.py — LLM-as-judge с историей
-    оценок, SLO load_test в README.
+    оценок, SLO load_test в README;
+  * tools/load_test.py: корень репозитория в sys.path (команда из README работает без
+    PYTHONPATH), RPS и p95 в сводке; таблица SLO в README заполнена прогоном Alpha 7.8.0.
 
 ## Alpha 7.7.4 — награда квеста с подтверждёнными движком этапами не отбирается пересказом модели; старые pending/denied доплачиваются
 
