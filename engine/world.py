@@ -129,8 +129,22 @@ def newly_dead(previous, current):
     """
     alive = {e.get("id") for e in previous or []
              if isinstance(e, dict) and e.get("id") and life_state(e) == "alive"}
-    return [e for e in current or []
-            if isinstance(e, dict) and e.get("id") in alive and life_state(e) in TERMINAL_LIFE]
+    known = {e.get("id") for e in previous or [] if isinstance(e, dict) and e.get("id")}
+    died = []
+    for e in current or []:
+        if not isinstance(e, dict) or not e.get("id"):
+            continue
+        if life_state(e) not in TERMINAL_LIFE:
+            continue
+        if e["id"] in alive:
+            died.append(e)
+        elif e["id"] not in known and e.get("kind") in ("creature", "npc"):
+            # Alpha 7.7.2: существо завели и убили одним ходом. Мастер описал всю схватку одной
+            # репликой («три крысы… ты убиваешь первую… приканчивают оставшихся»), поэтому живьём
+            # в прошлом листе оно не стояло. Это смерть этого хода, а не старая запись: этап
+            # «победить» и опыт за победу должны сработать.
+            died.append(e)
+    return died
 
 
 def merge_entities(state, proposals, reply, *, previous_scene=None, survivor_id=None):

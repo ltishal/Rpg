@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from engine import game_events
 from engine.combat import award_victory
+from engine.core import TERMINAL_LIFE, life_state
 from engine.economy import COINS, coin_mentions, wallet
 from engine.morph import verb2, verb_families, verb_past
 from engine.quests import quest_name, quest_steps_open
@@ -242,7 +243,9 @@ def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievement
         prior_target = prior_entities.get(victim)
         target = next((entry for entry in merged["world_entities"]
                        if isinstance(entry, dict) and entry.get("id") == victim), None)
-        if prior_target and target:
+        # Alpha 7.7.2: существо могло появиться в листе уже мёртвым (мастер описал схватку одной
+        # репликой) — опыта за победу оно всё равно стоит.
+        if target and (prior_target or life_state(target) in TERMINAL_LIFE):
             award_victory(merged, target)
     achievements_allowed = not (new_character or letter_rejected or newly_completed or contract_awards)
     apply_achievement(merged, achievements if achievements_allowed else None, current.get("facts") or [], latest, result)

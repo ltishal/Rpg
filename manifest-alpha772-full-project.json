@@ -1,7 +1,7 @@
 {
-  "archive": "alpha771-full-project.zip",
+  "archive": "alpha772-full-project.zip",
   "built": "2027-01-01",
-  "app_revision": "world-alpha7.7.1",
+  "app_revision": "world-alpha7.7.2",
   "files": [
     {
       "path": ".coveragerc",
@@ -30,13 +30,13 @@
     },
     {
       "path": "README.txt",
-      "size": 492510,
-      "sha256": "7c18763a3d11338be32ff55d7e786652e0a359d7a67eb04ebac8d7d7a35002fc"
+      "size": 496052,
+      "sha256": "5dc823d1d7ef4354dca48f5e787710ad96af1d02c2be86d75eb29f7f70ae68c6"
     },
     {
       "path": "app.py",
       "size": 90475,
-      "sha256": "a8c4a7855f78c675c37ba107145f28672895aceae00bde6e530a8f1d1e84c7cb"
+      "sha256": "d1d05f51823f03d8367038c57bd47c04836e2d1f88b6814f4b5a81429c3265a7"
     },
     {
       "path": "campaign.py",
@@ -205,8 +205,8 @@
     },
     {
       "path": "engine/rewards.py",
-      "size": 21431,
-      "sha256": "a06b23971390fb264e9ad0e9a203ada7d8906fb45c4ca3d941e6b9cb27573f52"
+      "size": 21779,
+      "sha256": "eefdbb335989e3924539a91f9920fe30a0e78ab811762f63b2cecd2b8c4665d2"
     },
     {
       "path": "engine/rolls.py",
@@ -250,8 +250,8 @@
     },
     {
       "path": "engine/world.py",
-      "size": 77017,
-      "sha256": "f75b3eda54d653737c8b3e627f17a96fbf2ad66341328ce9b69d3763337c9997"
+      "size": 77924,
+      "sha256": "ed29f4d468f113a8759f63683a1f00475c4cfbc22444c50c9c6b0b4cfcc6be7b"
     },
     {
       "path": "eval/__init__.py",
@@ -771,7 +771,7 @@
     {
       "path": "tests/test_alpha7435_repo_hygiene.py",
       "size": 3428,
-      "sha256": "a9c4c9aa886603d9eb401b465e8fda0af90c926925fe76c8706a35071fa87fd3"
+      "sha256": "8e1179dc09be76f364c53a9d67537381459eddcd1207f5bab3fa49fca94a3477"
     },
     {
       "path": "tests/test_alpha7435_turn_hotpath.py",
@@ -974,6 +974,11 @@
       "sha256": "a1f397bd7be3e7fbe68f042b570b9c1273d73634fadda6adff7e22377c0d6bda"
     },
     {
+      "path": "tests/test_alpha772_born_dead.py",
+      "size": 7273,
+      "sha256": "b8c8fbd723843dc6e7aa354df08cf33f296aa82b8c766abd8c365f8d15ccfc3e"
+    },
+    {
       "path": "tests/test_campaign.py",
       "size": 13931,
       "sha256": "8c0d05b4d67b382c29ce8afb3f22ca137d6c9cb2eed69e671b2890326f02e7f4"
@@ -1006,7 +1011,7 @@
     {
       "path": "tests/test_readme_single.py",
       "size": 2797,
-      "sha256": "8ace999a0af51d09fc9753791f7f9ed72056d3e4e940f55cb6fbbeeec6c61f4b"
+      "sha256": "b7040b9530dbdda693156185daaa5a58ee0fad149f5c94af7d09b2562e961ae9"
     },
     {
       "path": "token_usage.py",
