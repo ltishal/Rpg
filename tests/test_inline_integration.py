@@ -1079,7 +1079,14 @@ class InlineIntegrationTest(unittest.TestCase):
         self.assertEqual(unsupported['quests'][0]['rewards'], quest['rewards'])
         self.assertEqual(unsupported['silver'], 0)
 
-    def test_prose_and_historical_awards_do_not_mutate_balance(self):
+    def test_prose_reward_is_credited_and_model_numbers_are_not(self):
+        """Alpha 7.7.1: награда, вручённая в прозе, начисляется движком.
+
+        Раньше такая реплика оставалась только расхождением: в рассказе герой получил
+        500 золотых в награду, в листе — ни монеты. Теперь движок начисляет сумму из
+        прозы сам, но числам модели (inline_delta: xp 5000, gold 502) по-прежнему не
+        верит: опыт не начислен, а золото — ровно 2 + 500 из реплики.
+        """
         state = self.m.PARTIES.get(self.owner, self.party)['state']
         state.update(xp=38, gold=2, xp_event_ids=['legacy-event'])
         history = [{'role': 'assistant', 'content': 'Старый ответ.\n+300 XP'},
@@ -1089,7 +1096,7 @@ class InlineIntegrationTest(unittest.TestCase):
         updated = self.m.extract_state(history, state, inline_delta={
             'xp': 5000, 'gold': 502, 'resource_events': {'wallet': evidence},
         })
-        self.assertEqual((updated['xp'], updated['gold'], updated['xp_event_ids']), (38, 2, ['legacy-event']))
+        self.assertEqual((updated['xp'], updated['gold'], updated['xp_event_ids']), (38, 502, ['legacy-event']))
         state.pop('xp_event_ids')
         self.assertEqual(self.m.extract_state(history, state, inline_delta={})['xp'], 38)
         history[-1]['content'] = 'Под камнем ты находишь 3 золотых.'

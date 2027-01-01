@@ -35,7 +35,7 @@ class ReadmeSingleFile(unittest.TestCase):
         text = README.read_text(encoding="utf-8")
         heads = SECTION.findall(text)
         self.assertGreaterEqual(len(heads), 30)
-        self.assertTrue(heads[0].startswith("Alpha 7.7.0"))
+        self.assertTrue(heads[0].startswith("Alpha 7.7.1"))
         self.assertTrue(heads[-1].startswith("Alpha 5.9.0"))
 
     def test_toc_lists_every_section(self):

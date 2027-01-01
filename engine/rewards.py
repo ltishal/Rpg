@@ -3,6 +3,7 @@ import re
 from hashlib import sha256
 from uuid import uuid4
 
+from engine import game_events
 from engine.combat import award_victory
 from engine.economy import COINS, coin_mentions, wallet
 from engine.morph import verb2, verb_families, verb_past
@@ -124,6 +125,45 @@ FIND_VERB = re.compile(
 FIND_NEGATION = re.compile(r"\b(?:не|если|мог\w*|награду|награда)\b", re.I)
 
 
+def _reward_contract(merged, currency, amount, paid, paid_ids):
+    """Квест, чей контракт обещает ровно эту награду и ещё не оплачен.
+
+    Нужен, чтобы выплата в прозе закрывала контракт, а не платила дважды: при
+    завершении квеста оплаченный id уже стоит в paid_ids.
+    """
+    for quest in merged.get("quests") or []:
+        if not isinstance(quest, dict) or quest.get("status") not in ("active", "offered", "completed"):
+            continue
+        if quest.get("reward_status") in ("paid", "denied"):
+            continue
+        rewards = quest.get("rewards")
+        if not isinstance(rewards, dict) or rewards.get(currency) != amount:
+            continue
+        quest_id = quest.get("id")
+        if isinstance(quest_id, str) and quest_id in paid_ids:
+            continue
+        if quest_name(quest) in paid:
+            continue
+        return quest
+    return None
+
+
+def _reward_paid(merged, currency, amount, paid, paid_ids):
+    """Квест с таким же контрактом уже оплачен: проза не должна платить по нему ещё раз."""
+    for quest in merged.get("quests") or []:
+        if not isinstance(quest, dict):
+            continue
+        rewards = quest.get("rewards")
+        if not isinstance(rewards, dict) or rewards.get(currency) != amount:
+            continue
+        quest_id = quest.get("id")
+        if (quest.get("reward_status") in ("paid", "denied")
+                or (isinstance(quest_id, str) and quest_id in paid_ids)
+                or quest_name(quest) in paid):
+            return True
+    return False
+
+
 def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievements, result,
                    npc_outcome, letter_rejected, new_character, wallet_evidence, coin_rejected=(),
                    event_owned=(), kills=()):
@@ -155,6 +195,36 @@ def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievement
         paid.add(name)
         if isinstance(quest_id, str):
             paid_ids.add(quest_id)
+    # Alpha 7.7.1: награда, уже вручённая в прозе. «Отсчитывает тебе 5 золотых за
+    # выполненное поручение», «передаёт тебе 5 золотых монет, как и было оговорено»,
+    # «получаешь 25 опыта за задание» — герой получил своё, и лист обязан это показать.
+    # Раньше такая фраза оставалась только расхождением в журнале: в рассказе золото
+    # есть, в листе нет. Если сумма совпадает с контрактом квеста, контракт закрывается
+    # (reward_status = paid, id — в paid_ids) и второй раз награда не придёт.
+    # Обещание («дам», «получишь», «Награда — 5 золотых») и находка сюда не попадают.
+    contract_awards = dict(quest_awards)
+    narrated_log = []
+    narrated = (game_events.narrated_rewards(latest)
+                if not (new_character or letter_rejected) else {"coins": {}, "xp": 0})
+    for currency in (*COINS, "xp"):
+        amount = narrated["xp"] if currency == "xp" else narrated["coins"].get(currency, 0)
+        if amount <= 0 or quest_awards.get(currency) or currency in set(event_owned or ()):
+            continue
+        contract = _reward_contract(merged, currency, amount, paid, paid_ids)
+        if contract is None:
+            # Сумма совпадает с уже оплаченным контрактом — деньги пришли бы второй раз.
+            # Свободная выплата («подарок», «чаевые») контракту не принадлежит и проходит ниже.
+            if _reward_paid(merged, currency, amount, paid, paid_ids):
+                continue
+        else:
+            contract["reward_status"] = "paid"
+            contract["reward_evidence"] = "награда вручена в прозе"
+            quest_id = contract.get("id")
+            if isinstance(quest_id, str):
+                paid_ids.add(quest_id)
+            paid.add(quest_name(contract))
+        quest_awards[currency] = quest_awards.get(currency, 0) + amount
+        narrated_log.append(f"Событие: награда вручена в прозе — {currency} +{amount}")
     merged["xp"] += quest_awards.get("xp", 0)
     # Combat XP: any creature killed by the hero's own blow pays by its threat class — whether
     # it attacked first or the hero started the fight. Before, narrative damage paid only for a
@@ -174,7 +244,7 @@ def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievement
                        if isinstance(entry, dict) and entry.get("id") == victim), None)
         if prior_target and target:
             award_victory(merged, target)
-    achievements_allowed = not (new_character or letter_rejected or newly_completed or quest_awards)
+    achievements_allowed = not (new_character or letter_rejected or newly_completed or contract_awards)
     apply_achievement(merged, achievements if achievements_allowed else None, current.get("facts") or [], latest, result)
     # Purchases and exchanges already changed current. Outside them, a matched
     # coin find may add money; narration cannot directly credit a reward.
@@ -245,6 +315,7 @@ def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievement
             owned.add(key)
     merged["quest_xp_awards"] = sorted(paid)
     merged["quest_xp_paid_ids"] = sorted(paid_ids)
+    return narrated_log
 
 
 # Кривая уровней: XP, с которого начинается уровень. Уровни 2–10 — как были

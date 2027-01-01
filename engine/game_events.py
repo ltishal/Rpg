@@ -247,21 +247,82 @@ def apply_xp(merged, events):
 OFFER_CLAUSE = re.compile(
     r"\b(?:дам|даст|дадут|дашь|дадите|получишь|получите|получит|получат|сможешь|сможете|сможет|будет|будут|"
     r"обеща\w*|предлага\w*|взамен|вознагражд\w*|после|потом|когда|если|ждёт|ждет)\b"
-    r"|\b(?:награда|плата)\s*[—–:-]",
+    r"|\b(?:награда|плата)\s*[—–:-]"
+    # Alpha 7.7.1: «Награда за задание — 5 золотых», «Плата за работу: 10 серебряных» —
+    # та же строка-приглашение, только между словом и суммой стоит уточнение.
+    r"|\b(?:награда|плата)\b[^.!?\n]{0,40}[—–:-]",
     re.I,
 )
+
+
+# Alpha 7.7.1: отказ — не выдача. «Срок получения пяти золотых истёк, награда не
+# полагается» — это не обещание получить пять золотых, и расхождением оно не считается.
+DENIAL_CLAUSE = re.compile(
+    r"\b(?:не\s+полага\w*|не\s+получ\w*|не\s+дал\w*|не\s+выда\w*|не\s+заплат\w*|"
+    r"не\s+достан\w*|ист[её]к\w*|просроч\w*|отмен\w*|лишил\w*)\b", re.I)
 
 
 def narrated_gains(reply, receipts_only=False):
     """Сколько монет реплика обещает герою: сумма по предложениям с глаголом получения."""
     gains = {}
     for clause in clauses(reply):
-        if receipts_only and OFFER_CLAUSE.search(clause):
+        if receipts_only and (OFFER_CLAUSE.search(clause) or DENIAL_CLAUSE.search(clause)):
             continue
         if RECEIVE.search(clause):
             for coin, amount in coin_mentions(clause):
                 gains[coin] = gains.get(coin, 0) + amount
     return gains
+
+
+# Alpha 7.7.1: награда, вручённая в прозе, — это выплата, а не обещание. «Отсчитывает
+# тебе 5 золотых за выполненное поручение», «передаёт тебе 5 золотых монет, как и было
+# оговорено», «получаешь 25 опыта за задание» — герой уже получил своё. Раньше движок
+# считал такую фразу обещанием и не начислял ничего: в рассказе золото есть, в листе нет.
+# Награда отличается от находки («находишь 20 серебряных» — её ведёт отдельная сверка) и
+# от приглашения («Награда — 5 золотых», «получишь пять золотых», «если…» — это условие).
+REWARD_MARK = re.compile(
+    r"\b(?:наград\w*|вознагражд\w*|гонорар\w*|плат\w*|оговорен\w*|договор\w*|уговор\w*)\b"
+    r"|\bза\s+(?:выполненн\w*|работ\w*|труд\w*|служб\w*|задани\w*|поручени\w*|заказ\w*)\b"
+    r"|\bкак\s+(?:и\s+)?(?:было\s+)?(?:оговорено|обещан\w*|договаривал\w*)\b",
+    re.I,
+)
+REWARD_NEGATION = re.compile(
+    r"\b(?:не|нет|если|когда|потом|после|получишь|получите|получит|получат|будет|будут|"
+    r"дам|даст|дадут|дашь|смогу|сможешь|обеща\w*|предлага\w*|взамен|вместо|ист[её]к\w*)\b",
+    re.I,
+)
+
+
+# Alpha 7.7.1: «награда/награду» — существительное, а не выдача: «Награда 5 зм.», «к которой была привязана
+# награда в 5 золотых, уже миновал», «чтобы получить право на награду». В RECEIVE оно попадает как слово
+# («награда»), поэтому из текста для проверки глагола его убираем — остаётся только глагол передачи/получения.
+RECEIVE_NOUN = re.compile(r"\bнаград(?:а|у|ы|е|ой|ою)\b", re.I)
+
+
+def _receipt_clause(clause):
+    """Совершившееся получение: глагол получения без отрицания, условия и вопроса."""
+    verb_text = RECEIVE_NOUN.sub(" ", clause)
+    return (bool(RECEIVE.search(verb_text)) and not OFFER_CLAUSE.search(clause)
+            and not REWARD_NEGATION.search(clause) and not DENIAL_CLAUSE.search(clause)
+            and not clause.rstrip().endswith("?"))
+
+
+def narrated_rewards(reply):
+    """Награды, которые реплика уже вручила герою: {"coins": {валюта: n}, "xp": n}.
+
+    Считается только состоявшаяся выплата с признаком награды (за поручение, как
+    оговорено, вознаграждение). Обещание («дам», «получишь», «Награда — 5 золотых»)
+    и находка сюда не входят.
+    """
+    coins, xp = {}, 0
+    for clause in clauses(reply if isinstance(reply, str) else ""):
+        if not REWARD_MARK.search(clause) or not _receipt_clause(clause):
+            continue
+        for coin, amount in coin_mentions(clause):
+            coins[coin] = coins.get(coin, 0) + amount
+        for match in XP_CLAIM.finditer(clause):
+            xp += int(match.group(1) or match.group(2))
+    return {"coins": coins, "xp": xp}
 
 
 def narrative_gaps(before, after, reply):
@@ -533,10 +594,17 @@ def item_gaps(before_items, after_items, reply, world_items=()):
 
 
 def narrated_xp(reply):
-    """Сколько опыта реплика обещает герою."""
+    """Сколько опыта реплика обещает герою.
+
+    Alpha 7.7.1: строка-приглашение «Награда — 25 опыта» и вопрос — это не выдача:
+    они не считаются обещанием, иначе движок писал ложное расхождение.
+    """
     total = 0
-    for match in XP_CLAIM.finditer(reply if isinstance(reply, str) else ""):
-        total += int(match.group(1) or match.group(2))
+    for clause in clauses(reply if isinstance(reply, str) else ""):
+        if OFFER_CLAUSE.search(clause) or clause.rstrip().endswith("?"):
+            continue
+        for match in XP_CLAIM.finditer(clause):
+            total += int(match.group(1) or match.group(2))
     return total
 
 

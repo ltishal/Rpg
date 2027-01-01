@@ -1779,13 +1779,15 @@ def apply_state(messages, current_state, turn_id=None, result=None, *, inline_de
             else:
                 verified_facts.append(fact)
         merged["facts"] = verified_facts
-    settle_rewards(
+    # Alpha 7.7.1: награда, вручённая в прозе, начисляется движком — её строки идут в тот
+    # же журнал, что и события хода, чтобы игрок видел начисление в подтверждённом итоге.
+    event_log.extend(settle_rewards(
         merged, current, old_quests, outcomes=reward_outcomes, latest=latest,
         achievements=achievements, result=result, npc_outcome=npc_outcome,
         letter_rejected=letter_rejected, new_character=new_character, wallet_evidence=resources.get("wallet"),
         coin_rejected=resources.get("coin_rejected") or (), event_owned=event_owned,
         kills=killed,
-    )
+    ) or [])
     if events and not new_character and not letter_rejected:
         event_log.extend(game_events.apply_xp(merged, events))
     if last_event_id:
