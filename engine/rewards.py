@@ -79,11 +79,28 @@ def apply_achievement(state, proposals, previous_facts, reply, result):
         return
 
 
+def engine_confirmed(quest):
+    """Alpha 7.7.4: все этапы квеста подтверждены движком (каждый этап `done`).
+
+    Такой квест уже доказан состоянием мира: этап закрывается только по
+    событиям реплики/предметам/смерти, а не по пересказу. Его награду решает
+    движок, а не поле `reward_outcomes`: модель, которая называет условия
+    «другими» или говорит «условия не выполнены», больше не отбирает награду.
+    """
+    if not isinstance(quest, dict) or not quest.get("event_driven"):
+        return False
+    stages = quest.get("stages")
+    return (isinstance(stages, list) and bool(stages)
+            and all(isinstance(stage, dict) and stage.get("done") is True for stage in stages))
+
+
 def _apply_conditional_rewards(merged, newly_completed, outcomes, latest):
     changes = {}
-    controlled = any(quest.get("reward_condition") for quest in newly_completed.values())
+    controlled = any(quest.get("reward_condition") and not engine_confirmed(quest)
+                     for quest in newly_completed.values())
     quests = {quest.get("id"): quest for quest in merged["quests"]
-              if isinstance(quest.get("id"), str) and quest.get("reward_condition")}
+              if isinstance(quest.get("id"), str) and quest.get("reward_condition")
+              and not engine_confirmed(quest)}
     for event in outcomes if isinstance(outcomes, list) else []:
         if not isinstance(event, dict) or not isinstance(event.get("id"), str):
             continue
@@ -182,13 +199,27 @@ def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievement
     quest_awards, controls_wallet = _apply_conditional_rewards(
         merged, newly_completed, outcomes, latest,
     )
-    for quest in newly_completed.values():
+    # Alpha 7.7.4: квест закрыт движком (все этапы done), но награда осталась
+    # pending/denied со старой версии — начисляется сейчас, один раз.
+    # Награда не ждёт пересказа модели: «условия были другие» её не отбирает.
+    due = list(newly_completed.values())
+    due.extend(quest for quest in merged["quests"]
+               if isinstance(quest, dict) and quest.get("status") == "completed"
+               and quest.get("reward_condition") and engine_confirmed(quest)
+               and quest.get("reward_status") != "paid")
+    for quest in due:
         reward = quest.get("rewards")
         quest_id = quest.get("id")
         name = quest_name(quest)
-        if (quest.get("reward_condition") or not isinstance(reward, dict)
-                or (quest_id in paid_ids if isinstance(quest_id, str) else name in paid)):
+        confirmed = engine_confirmed(quest)
+        # Alpha 7.7.4: квест с подтверждёнными движком этапами платится сам, даже если
+        # модель прислала reward_condition и «unmet». Награда не ждёт пересказа модели.
+        if (quest.get("reward_condition") and not confirmed) or not isinstance(reward, dict) \
+                or (quest_id in paid_ids if isinstance(quest_id, str) else name in paid):
             continue
+        if confirmed and quest.get("reward_condition"):
+            quest["reward_status"] = "paid"
+            quest["reward_evidence"] = "этапы квеста подтверждены движком"
         for currency in (*COINS, "xp"):
             amount = reward.get(currency)
             if type(amount) is int and amount > 0:
@@ -297,7 +328,7 @@ def settle_rewards(merged, current, old_quests, *, outcomes, latest, achievement
     # Предметная награда: список названий в rewards. Раньше он только показывался в
     # контексте мастера, а в инвентарь попадал лишь по милости модели.
     item_rewards = []
-    for quest in newly_completed.values():
+    for quest in due:
         condition = quest.get("reward_condition")
         if condition and quest.get("reward_status") != "paid":
             continue

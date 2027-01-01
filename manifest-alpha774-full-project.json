@@ -1,7 +1,7 @@
 {
-  "archive": "alpha773-full-project.zip",
+  "archive": "alpha774-full-project.zip",
   "built": "2027-01-01",
-  "app_revision": "world-alpha7.7.3",
+  "app_revision": "world-alpha7.7.4",
   "files": [
     {
       "path": ".coveragerc",
@@ -30,13 +30,13 @@
     },
     {
       "path": "README.txt",
-      "size": 499336,
-      "sha256": "526de1dde7f7e5fc679eeb9168129334f61645089aefc84f0e872d7396650b8a"
+      "size": 502070,
+      "sha256": "60e88e941841da739f74a94bc99f83ca2575da8838626d7000b0831859698b84"
     },
     {
       "path": "app.py",
       "size": 90475,
-      "sha256": "35062ef1de89bd4e7e4d638b95f11158f8d28b7c6278195bf97b58aad46ff8a6"
+      "sha256": "a8922ab009b2d0d0ff730aa694f25aa3b219d91d6b3b7987b4fa1391f20b612d"
     },
     {
       "path": "campaign.py",
@@ -205,8 +205,8 @@
     },
     {
       "path": "engine/rewards.py",
-      "size": 21779,
-      "sha256": "eefdbb335989e3924539a91f9920fe30a0e78ab811762f63b2cecd2b8c4665d2"
+      "size": 24011,
+      "sha256": "4dc1bfc247be3a79ccc629f7228e2115778eed1b5d62c37c3e1018d60a6fc393"
     },
     {
       "path": "engine/rolls.py",
@@ -771,7 +771,7 @@
     {
       "path": "tests/test_alpha7435_repo_hygiene.py",
       "size": 3428,
-      "sha256": "35d3731e53c16440e699f33ae6dbd3f499c8fe68fd2e715e132e8d20995fdd82"
+      "sha256": "71b87903b35730bba5df711d0a27ef420283e90445a8b47e409175e9a444f99e"
     },
     {
       "path": "tests/test_alpha7435_turn_hotpath.py",
@@ -979,6 +979,11 @@
       "sha256": "b8c8fbd723843dc6e7aa354df08cf33f296aa82b8c766abd8c365f8d15ccfc3e"
     },
     {
+      "path": "tests/test_alpha774_quest_engine_confirmed_reward.py",
+      "size": 7195,
+      "sha256": "9505b89d35ca879019f7fe7c0a6ea46159e072979b798cab05c881fca39f1f63"
+    },
+    {
       "path": "tests/test_campaign.py",
       "size": 13931,
       "sha256": "8c0d05b4d67b382c29ce8afb3f22ca137d6c9cb2eed69e671b2890326f02e7f4"
@@ -1011,7 +1016,7 @@
     {
       "path": "tests/test_readme_single.py",
       "size": 2797,
-      "sha256": "e8448c7eaec32af8fe7e9fa18953ad788ccd1f9951fa11c9ff7f9c4c1ef7b7f7"
+      "sha256": "37645a3928d3d6c9708a6800d579b2f6e8ef742e5bcf1faca2a1bc7bedc10a20"
     },
     {
       "path": "token_usage.py",
