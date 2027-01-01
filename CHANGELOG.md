@@ -50,6 +50,9 @@ UX-мелочи и CI-гвардии.
     PYTHONPATH), RPS и p95 в сводке; таблица SLO в README заполнена прогоном Alpha 7.8.0;
   * ESLint: 18 предупреждений no-unused-vars закрыты — caughtErrors: none и
     /* exported ... */ для глобалий, используемых из соседних скриптов и inline-обработчиков.
+  * nixpacks.toml: providers = ["python"] — package.json в корне (ESLint) уводил сборку
+    Railway в Node-провайдер, requirements.txt не ставился, контейнер падал с
+    «gunicorn: command not found» (502); Node для деплоя не нужен, ESLint гоняет CI.
 
 ## Alpha 7.7.4 — награда квеста с подтверждёнными движком этапами не отбирается пересказом модели; старые pending/denied доплачиваются
 

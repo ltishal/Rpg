@@ -27,6 +27,12 @@ python app.py                   # http://localhost:5000
 gunicorn app:app --bind 0.0.0.0:$PORT
 ```
 
+Сборщик — Nixpacks, провайдер закреплён в `nixpacks.toml`: `providers = ["python"]`.
+Nixpacks сам определяет только один провайдер, а `package.json` в корне (ESLint для
+`static/*.js`, его гоняет CI) иначе уводит сборку в Node — `requirements.txt` не
+устанавливается, контейнер падает с `gunicorn: command not found` (502). Node для деплоя
+не нужен: ESLint живёт в GitHub Actions.
+
 Флаги (`workers`, `threads`, `timeout`) приходят из `gunicorn.conf.py`, поэтому
 команда запуска в дашборде Railway не может их отменить. По умолчанию:
 2 воркера (gthread) × 8 потоков, `timeout` ≈ 2 × `LLM_TIMEOUT` + очередь.

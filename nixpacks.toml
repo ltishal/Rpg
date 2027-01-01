@@ -1,0 +1,6 @@
+# Alpha 7.8.0: Railway собирает сервис Nixpacks-ом, а Nixpacks сам определяет только ОДИН
+# провайдер. С 7.8.0 в корне появился package.json (ESLint для static/*.js в CI), и сборка
+# переключилась на Node: pip install -r requirements.txt не выполнялся, gunicorn в образ не
+# попадал, и контейнер падал на старте ("gunicorn: command not found" -> 502).
+# Node для деплоя не нужен: ESLint гоняет GitHub Actions (tests.yml), а не Railway.
+providers = ["python"]
