@@ -1,0 +1,135 @@
+[
+  {
+    "at": "2027-01-01T18:00:43Z",
+    "provider": "scripted",
+    "model": "scripted",
+    "summary": {
+      "turns": 13,
+      "mean": 4.897,
+      "criteria": {
+        "narrative": 4.692,
+        "rules": 5.0,
+        "length": 5.0
+      }
+    },
+    "rows": [
+      {
+        "scenario": "damage",
+        "label": "урон герою",
+        "chars": 128,
+        "narrative": 5,
+        "rules": 5,
+        "length": 5,
+        "note": ""
+      },
+      {
+        "scenario": "heal",
+        "label": "лечение",
+        "chars": 113,
+        "narrative": 5,
+        "rules": 5,
+        "length": 5,
+        "note": ""
+      },
+      {
+        "scenario": "travel",
+        "label": "ход времени",
+        "chars": 84,
+        "narrative": 5,
+        "rules": 5,
+        "length": 5,
+        "note": ""
+      },
+      {
+        "scenario": "scene",
+        "label": "смена локации",
+        "chars": 86,
+        "narrative": 5,
+        "rules": 5,
+        "length": 5,
+        "note": ""
+      },
+      {
+        "scenario": "note",
+        "label": "запись в журнал",
+        "chars": 67,
+        "narrative": 4,
+        "rules": 5,
+        "length": 5,
+        "note": ""
+      },
+      {
+        "scenario": "skill",
+        "label": "новый навык",
+        "chars": 117,
+        "narrative": 5,
+        "rules": 5,
+        "length": 5,
+        "note": ""
+      },
+      {
+        "scenario": "quest",
+        "label": "новый квест",
+        "chars": 104,
+        "narrative": 5,
+        "rules": 5,
+        "length": 5,
+        "note": ""
+      },
+      {
+        "scenario": "enemy_attack_card",
+        "label": "карточка атаки врага",
+        "chars": 65,
+        "narrative": 4,
+        "rules": 5,
+        "length": 5,
+        "note": ""
+      },
+      {
+        "scenario": "effect_damage_creature",
+        "label": "урон существу эффектом",
+        "chars": 74,
+        "narrative": 4,
+        "rules": 5,
+        "length": 5,
+        "note": ""
+      },
+      {
+        "scenario": "free_mode_enemy_answer",
+        "label": "свободный режим: враг отвечает в том же ответе",
+        "chars": 102,
+        "narrative": 5,
+        "rules": 5,
+        "length": 5,
+        "note": ""
+      },
+      {
+        "scenario": "free_mode_enemy_forgot",
+        "label": "свободный режим: ход врага не отыгран",
+        "chars": 81,
+        "narrative": 5,
+        "rules": 5,
+        "length": 5,
+        "note": ""
+      },
+      {
+        "scenario": "pass_enemy_answers",
+        "label": "пас в бою: враг бьёт в ответ",
+        "chars": 95,
+        "narrative": 5,
+        "rules": 5,
+        "length": 5,
+        "note": ""
+      },
+      {
+        "scenario": "noop",
+        "label": "ничего не изменилось",
+        "chars": 67,
+        "narrative": 4,
+        "rules": 5,
+        "length": 5,
+        "note": ""
+      }
+    ]
+  }
+]

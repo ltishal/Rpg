@@ -82,7 +82,8 @@ class GunicornConfigTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr[-500:])
         self.assertEqual(values.get("worker_class"), "gthread", "sync-воркер и был причиной 500")
         self.assertEqual(values.get("threads"), "8")
-        self.assertEqual(values.get("workers"), "1", "лимит LLM и бюджет живут в памяти процесса")
+        # Alpha 7.8.0: слоты и присутствие — в SQLite, поэтому воркеров два.
+        self.assertEqual(values.get("workers"), "2", "слоты общие для воркеров — workers = 2")
         self.assertEqual(values.get("bind"), "['0.0.0.0:18123']", "порт берётся из PORT")
 
     @unittest.skipUnless(HAVE_GUNICORN, "gunicorn не установлен")

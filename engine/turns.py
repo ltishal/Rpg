@@ -55,6 +55,9 @@ from engine import damage_log
 from engine.world import NPC_CONTINUITY_PROMPT, WORLD_PROMPT, npc_damage, records, world_context
 from party_store import PartyConflict
 from time import perf_counter
+from engine.logging_setup import logger as _log_get
+
+log = _log_get("turns")
 
 # Alpha 7.5.6: проекции листа, которые считаются несколько раз за ход.
 _EFFECTS_MEMO = prep.Memo(
@@ -925,11 +928,11 @@ def stream_narration(messages, *, started_at, turn_id, visitor_id, setup_turn, s
                     yield text
                     yield TURN_COMPLETE
                     return
-                print(
-                    f"[chat] неполный лист персонажа: попытка={attempts} limit={limit} "
-                    f"effort={effort or '—'} finish={finish} chars={len(text)} "
-                    f"reasoning_tokens={getattr(getattr(usage, 'completion_tokens_details', None), 'reasoning_tokens', None)}",
-                    flush=True,
+                log.warning(
+                    "[chat] неполный лист персонажа: попытка=%s limit=%s effort=%s finish=%s "
+                    "chars=%s reasoning_tokens=%s", attempts, limit, effort or "—", finish,
+                    len(text),
+                    getattr(getattr(usage, "completion_tokens_details", None), "reasoning_tokens", None),
                 )
             yield "\n[Ошибка API: мастер не вернул полный лист персонажа. Повторите тот же ход.]"
             return
@@ -1031,12 +1034,11 @@ def stream_narration(messages, *, started_at, turn_id, visitor_id, setup_turn, s
                     reasoning_state["fix"] = effort or ""
                 yield TURN_COMPLETE
                 return
-            print(
-                f"[chat] неполный или пустой ответ: попытка={attempts} limit={limit} "
-                f"effort={effort or '—'} finish={finish} content_chars={content_chars} "
-                f"reasoning_chars={reasoning_chars} "
-                f"reasoning_tokens={getattr(getattr(usage, 'completion_tokens_details', None), 'reasoning_tokens', None)}",
-                flush=True,
+            log.warning(
+                "[chat] неполный или пустой ответ: попытка=%s limit=%s effort=%s finish=%s "
+                "content_chars=%s reasoning_chars=%s reasoning_tokens=%s", attempts, limit,
+                effort or "—", finish, content_chars, reasoning_chars,
+                getattr(getattr(usage, "completion_tokens_details", None), "reasoning_tokens", None),
             )
         if not emitted and had_interrupted_reply:
             yield "\n[Ошибка API: ответ мастера оборвался. Ход можно повторить.]"
@@ -1048,12 +1050,12 @@ def stream_narration(messages, *, started_at, turn_id, visitor_id, setup_turn, s
     finally:
         semaphore.release()
         finish_presence(visitor_id)
-        print(
-            f"[chat] queue_ms={round((slot_at - queued_at) * 1000)} "
-            f"first_text_ms={round((first_text_at - started_at) * 1000) if first_text_at is not None else '-'} "
-            f"response_ms={round((perf_counter() - started_at) * 1000)} "
-            f"attempts={attempts} output_tokens={getattr(last_usage, 'completion_tokens', '-')}",
-            flush=True,
+        log.info(
+            "[chat] queue_ms=%s first_text_ms=%s response_ms=%s attempts=%s output_tokens=%s",
+            round((slot_at - queued_at) * 1000),
+            round((first_text_at - started_at) * 1000) if first_text_at is not None else "-",
+            round((perf_counter() - started_at) * 1000), attempts,
+            getattr(last_usage, "completion_tokens", "-"),
         )
 
 
@@ -1205,7 +1207,7 @@ def commit_party_turn(parties, owner, party_id, revision, request_id, *,
             updated = extract_state(history, state, request_id, roll, inline_delta=delta,
                                     rejected=rejected, party_id=party_id,
                                     history_start=history_start)
-            print(f"[state] mode=inline turn={request_id}", flush=True)
+            log.info("[state] mode=inline turn=%s", request_id)
         except (StateUnavailable, ValueError, TypeError, KeyError, AttributeError):
             logger.warning("state_mode=fallback turn=%s", request_id)
             # The fallback is its own mode in the journal: the inline block was refused and
@@ -1218,7 +1220,7 @@ def commit_party_turn(parties, owner, party_id, revision, request_id, *,
         # Inline was enabled but produced no applicable delta at all (no block, a broken one,
         # or a model that answered nothing): extraction is the safety net, not the normal path.
         fallback = bool(inline_state_enabled)
-        print(f"[state] mode={'fallback' if fallback else 'extract'} turn={request_id}", flush=True)
+        log.info("[state] mode=%s turn=%s", "fallback" if fallback else "extract", request_id)
         updated = extract_state(history, state, request_id, roll,
                                 rejected=rejected if fallback else None,
                                 reject_reason=rejection_reason if fallback else None,

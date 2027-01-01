@@ -299,6 +299,7 @@ class TestHost:
         try:
             bare = types.SimpleNamespace()
             host_module.bind(bare, {"X": 1})
-            assert bare.extensions["rpg_host"].X == 1
+            # Alpha 7.8.0: зависимости вьюх лежат в extensions["rpg"], а не "rpg_host".
+            assert bare.extensions["rpg"].X == 1
         finally:
             host_module.DEFAULT = old

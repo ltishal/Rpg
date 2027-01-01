@@ -1,21 +1,29 @@
 # -*- coding: utf-8 -*-
-"""Хост для вьюх в web/: пространство имён app.py, чьи настройки и функции они читают.
+"""Alpha 7.8.0: зависимости вьюх — в app.extensions["rpg"].
 
-Маршруты вынесены из app.py в blueprints (Alpha 7.5.0). Вьюха не импортирует app —
-это был бы цикл, — а спрашивает host(): объект, через который читается пространство
-имён модуля, зарегистрировавшего blueprint. Под pytest app.py грузится под разными
-именами, иногда и вовсе без записи в sys.modules (spec_from_file_location +
-module_from_spec + exec_module), поэтому храним не сам модуль, а его __dict__:
-patch.object(self.m, "X", ...) меняет ровно этот словарь, и вьюха видит подмену.
+Раньше вьюхи в web/ звали host() (в коде — `_H()`) и читали пространство имён
+app.py через самодельный прокси Namespace поверх __dict__. Это ломало статический
+анализ и IDE: по `_H().PARTIES` нельзя было понять, откуда имя.
 
-Хост привязан к Flask-приложению (extensions["rpg_host"]); вне контекста запроса
-(прямой вызов self.m.api_chat() в тестах) берётся последний зарегистрировавшийся.
+Теперь:
+  * `create_app(config)` кладёт зависимости в `app.extensions["rpg"]`;
+  * вьюхи берут их через `rpg()` = `current_app.extensions["rpg"]`;
+  * в обычном запуске (gunicorn app:app, python app.py, import app) там сам модуль
+    app.py — обычные атрибуты модуля, без прокси;
+  * в тестах, которые грузят app.py под другим именем и не кладут его в
+    sys.modules, остаётся Namespace поверх globals() — иначе патч
+    patch.object(self.m, "X", ...) не дошёл бы до вьюхи.
+
+Вне контекста запроса (прямой вызов self.m.api_chat() в тестах) берётся последний
+зарегистрированный хост.
 """
+import types
+
 DEFAULT = None
 
 
 class Namespace:
-    """Читает атрибуты из __dict__ модуля app.py на каждом обращении."""
+    """Прокси над globals() модуля, загруженного под нестандартным именем (тесты)."""
 
     __slots__ = ("_dict",)
 
@@ -30,20 +38,26 @@ class Namespace:
 
 
 def bind(flask_app, namespace):
-    """Привязать пространство имён app.py к Flask-приложению и запомнить как запасное."""
+    """Привязать зависимости (модуль app.py или его globals()) к приложению."""
     global DEFAULT
-    view = Namespace(namespace)
+    view = namespace if isinstance(namespace, types.ModuleType) else Namespace(namespace)
     DEFAULT = view
     try:
-        flask_app.extensions["rpg_host"] = view
+        flask_app.extensions["rpg"] = view
     except AttributeError:
-        flask_app.extensions = {"rpg_host": view}
+        flask_app.extensions = {"rpg": view}
+    return view
 
 
-def host():
+def rpg():
+    """Зависимости приложения: current_app.extensions["rpg"], вне запроса — DEFAULT."""
     try:
         from flask import current_app
-        bound = current_app.extensions.get("rpg_host")
-    except Exception:                    # noqa: BLE001 - вне контекста запроса или контекст-заглушка
+        bound = current_app.extensions.get("rpg")
+    except Exception:                    # noqa: BLE001 - вне контекста запроса или тестовый Flask-заглушка
         bound = None
     return bound or DEFAULT
+
+
+# Старое имя: им ещё пользуются сторонние вызовы и тесты.
+host = rpg

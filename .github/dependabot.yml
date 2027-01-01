@@ -1,0 +1,11 @@
+# Alpha 7.8.2: Dependabot следит за пинованными зависимостями (requirements.txt).
+# Версии в requirements.txt точные; CVE-мониторинг — pip-audit в tests.yml.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"

@@ -45,9 +45,11 @@ _LLM_TIMEOUT = _seconds("LLM_TIMEOUT", 300)
 _LLM_QUEUE_TIMEOUT = _seconds("LLM_QUEUE_TIMEOUT", 120)
 
 bind = "0.0.0.0:%s" % os.environ.get("PORT", "8080")
-# One worker: the LLM slot and the API budget live in process memory, a second worker
-# would double both (app.py, LLM_MAX_CONCURRENT).
-workers = 1
+# Alpha 7.8.0: два воркера. Слоты модели (LLM_SEM), слоты владельцев, присутствие и
+# память сводки теперь лежат в SQLite (engine/shared_state.py), поэтому второй воркер
+# не удваивает лимиты: LLM_MAX_CONCURRENT — общий на все воркеры. Бюджет API
+# (engine/api_budget.py) и раньше был в SQLite. Откат — GUNICORN_WORKERS=1.
+workers = _int("GUNICORN_WORKERS", 2)
 # Alpha 7.5.7: число потоков — из Railway Variables (GUNICORN_THREADS), по умолчанию 8.
 threads = _int("GUNICORN_THREADS", 8)
 worker_class = "gthread"

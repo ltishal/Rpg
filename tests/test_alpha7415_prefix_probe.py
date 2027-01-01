@@ -40,7 +40,9 @@ def run_probe(game, capsys, messages, key, **kwargs):
     capsys.readouterr()
     line = game._prefix_probe(messages, key, **options)
     captured = capsys.readouterr().out.strip()
-    assert line == captured
+    # Alpha 7.8.0: строка идёт через logging — перед текстом «[prefix] ...» стоит
+    # префикс «дата LEVEL имя turn=...». Сам текст строки не изменился.
+    assert captured.endswith(line), captured
     return line
 
 

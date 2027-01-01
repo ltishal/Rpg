@@ -35,9 +35,13 @@ class StaticAppJsTest(unittest.TestCase):
         self.assertIn('<script src="/static/app.js?v={{ app_revision }}"></script>', text)
 
     def test_index_has_only_the_external_script(self):
+        # Alpha 7.8.0: клиент разбит на модули без сборщика — TTS и экспорт/импорт
+        # лежат рядом с app.js; все три подключены версионированными URL.
         text = HTML.read_text(encoding="utf-8")
-        self.assertEqual(text.count("<script"), 1)
-        self.assertEqual(text.count("</script>"), 1)
+        self.assertEqual(text.count("<script"), 3)
+        self.assertEqual(text.count("</script>"), 3)
+        for name in ("app.js", "app-tts.js", "app-transfer.js"):
+            self.assertIn(f'<script src="/static/{name}?v={{{{ app_revision }}}}"></script>', text)
 
     def test_app_js_holds_the_page_script(self):
         js = APP_JS.read_text(encoding="utf-8")

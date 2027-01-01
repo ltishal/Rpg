@@ -1,28 +1,21 @@
 # -*- coding: utf-8 -*-
-"""Alpha 7.4.35: корень репозитория без мусора прошлых выпусков.
+"""Корень репозитория без мусора прошлых выпусков.
 
-README обещает: заметки о выпусках — только в README.txt, манифест в архиве один —
-текущего выпуска, патчи прошлых выпусков убраны. До 7.4.35 дерево этому не
-соответствовало: в корне лежали 26 *.patch (alpha590 … alpha700), 11 манифестов
-(последний — manifest-alpha749, от 7.4.9) и три отчёта 5.3–5.4. Здесь правило
-переведено в тест, а манифест сверяется с деревом по sha256: устаревший манифест —
-красный CI.
+Alpha 7.8.0: манифест и архив выпуска больше не лежат в дереве — их собирает
+.github/workflows/release.yml по тегу (tools/build_release.py). Раньше
+manifest-<имя>-full-project.json генерировался руками и сверялся по sha256 с
+деревом: любая правка файла требовала пересборки манифеста перед коммитом.
+
+Здесь осталось то, что имеет смысл проверять на каждом PR: в корне нет
+патчей, старых отчётов, манифестов и архивов; выпускной workflow существует
+и зовёт build_release.py.
 """
-import hashlib
-import json
-import re
-import subprocess
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MANIFEST = "manifest-alpha774-full-project.json"
-ARCHIVE = "alpha774-full-project.zip"
+WORKFLOWS = ROOT / ".github" / "workflows"
 REMOVED = ("CHANGELOG_ALPHA_5_3_0.md", "REPORT-alpha54.md", "TEST_RESULTS.txt")
-
-
-def manifest():
-    return json.loads((ROOT / MANIFEST).read_text(encoding="utf-8"))
 
 
 class RepoHygieneTest(unittest.TestCase):
@@ -31,36 +24,20 @@ class RepoHygieneTest(unittest.TestCase):
         for name in REMOVED:
             self.assertFalse((ROOT / name).exists(), name)
 
-    def test_single_manifest_of_current_release(self):
-        self.assertEqual(sorted(p.name for p in ROOT.glob("manifest-*.json")), [MANIFEST])
-        self.assertEqual(manifest()["archive"], ARCHIVE)
+    def test_no_manifest_in_the_tree(self):
+        self.assertEqual(sorted(p.name for p in ROOT.glob("manifest-*.json")), [],
+                         "манифест выпуска — артефакт CI, а не файл дерева")
+        self.assertEqual(sorted(p.name for p in ROOT.glob("*-full-project.zip")), [],
+                         "архив выпуска — артефакт CI, а не файл дерева")
 
-    def test_manifest_revision_matches_app(self):
-        source = (ROOT / "app.py").read_text(encoding="utf-8")
-        revision = re.search(r'^APP_REVISION = "([^"]+)"', source, re.M).group(1)
-        self.assertEqual(manifest()["app_revision"], revision)
+    def test_release_workflow_builds_the_manifest(self):
+        workflow = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("tools/build_release.py", workflow)
+        self.assertRegex(workflow, r"tags:\s*\n\s*-\s*\"v\*\"")
 
-    def test_every_listed_file_exists_and_matches_sha256(self):
-        files = manifest()["files"]
-        self.assertGreater(len(files), 100)
-        for entry in files:
-            path = ROOT / entry["path"]
-            self.assertTrue(path.is_file(), f"в манифесте файл, которого нет: {entry['path']}")
-            self.assertEqual(path.stat().st_size, entry["size"], entry["path"])
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            self.assertEqual(digest, entry["sha256"], f"манифест устарел: {entry['path']}")
-
-    def test_manifest_covers_the_whole_tree(self):
-        listed = {entry["path"] for entry in manifest()["files"]}
-        self.assertNotIn(MANIFEST, listed, "манифест не перечисляет сам себя")
-        try:
-            out = subprocess.check_output(["git", "ls-files", "-co", "--exclude-standard"],
-                                          cwd=ROOT, text=True)
-        except (OSError, subprocess.CalledProcessError):
-            self.skipTest("git недоступен — сверка с деревом пропущена")
-        tree = {line for line in out.splitlines() if line and not line.startswith("manifest-")}
-        self.assertEqual(sorted(tree - listed), [], "файлы дерева вне манифеста")
-        self.assertEqual(sorted(listed - tree), [], "манифест перечисляет лишнее")
+    def test_tests_workflow_does_not_check_a_committed_manifest(self):
+        workflow = (WORKFLOWS / "tests.yml").read_text(encoding="utf-8")
+        self.assertNotIn("manifest-", workflow)
 
 
 if __name__ == "__main__":

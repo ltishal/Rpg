@@ -1,0 +1,64 @@
+# Alpha 7.8.0: выпуск собирается здесь, а не в дереве репозитория.
+#
+# До 7.8.0 в корне лежал manifest-<имя>-full-project.json, который нужно было
+# перегенерировать руками на каждый релиз, а тест гигиены сверял его sha256 с
+# деревом: любая правка файла — красный CI до ручной пересборки. Теперь
+# манифест и полный zip собирает этот workflow по тегу vX.Y.Z и кладёт их в
+# черновик GitHub Release. В корне они не хранятся.
+#
+# Сборка — та же, что и локально: python3 tools/build_release.py (имя файлов
+# берётся из APP_REVISION в app.py, файлы — из git ls-files).
+
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Забрать код
+        uses: actions/checkout@v4
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Собрать манифест и архив
+        run: |
+          python3 tools/build_release.py
+          ls -l manifest-*.json *-full-project.zip
+
+      - name: Проверить, что манифест покрывает дерево
+        run: |
+          python - <<'PY'
+          import json, subprocess, sys
+          from pathlib import Path
+
+          manifest = next(Path(".").glob("manifest-*-full-project.json"))
+          files = {entry["path"] for entry in json.loads(manifest.read_text(encoding="utf-8"))["files"]}
+          tree = subprocess.check_output(
+              ["git", "ls-files", "-co", "--exclude-standard"], text=True).splitlines()
+          extra = [p for p in tree if p and not p.startswith("manifest-")
+                   and not p.endswith("-full-project.zip") and p not in files]
+          if extra:
+              print("в манифесте нет файлов:", extra)
+              sys.exit(1)
+          print(f"манифест покрывает дерево: {len(files)} файлов")
+          PY
+
+      - name: Опубликовать в черновик релиза
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --notes "Собрано workflow release."
+          gh release upload "$GITHUB_REF_NAME" manifest-*.json *-full-project.zip --clobber

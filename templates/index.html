@@ -175,6 +175,14 @@
   .speak-btn.playing { color: var(--accent-gold); border-color: var(--accent-gold); animation: ttsPulse 1.2s infinite; }
   @keyframes ttsPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
   .tts-active { color: var(--accent-gold); border-color: var(--accent-gold); }
+  .onboarding {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    padding: 6px 16px; background: rgba(20, 17, 15, 0.95);
+    border-top: 1px solid var(--border-subtle); font-size: 13px; color: var(--text-secondary);
+  }
+  .onboarding[hidden] { display: none; }
+  .onboarding-chip { padding: 4px 10px; border-radius: 999px; font-size: 13px; }
+  .onboarding-close { margin-left: auto; }
   #input-bar {
     display: flex; gap: 8px; padding: 12px 14px;
     padding-bottom: max(12px, env(safe-area-inset-bottom));
@@ -431,7 +439,15 @@
   <button class="quick-btn" data-quick="/notes">📝 Заметки</button>
 </div>
 
-<div id="chat"></div>
+<div id="chat" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Лента игры"></div>
+
+<div id="onboarding" class="onboarding" hidden>
+  <span class="onboarding-title">Подсказка:</span>
+  <button class="quick-btn onboarding-chip" data-quick="/roll 1d20">/roll 1d20</button>
+  <button class="quick-btn onboarding-chip" data-quick="/skip-check">/skip-check</button>
+  <button class="onboarding-chip onboarding-link" id="onboarding-more">Все команды</button>
+  <button class="onboarding-chip onboarding-close" id="onboarding-close" aria-label="Закрыть подсказку">✕</button>
+</div>
 
 <div id="input-bar">
   <textarea id="input" placeholder="Ваши действия..." rows="1"></textarea>
@@ -503,6 +519,8 @@
   </form>
 </dialog>
 
+<script src="/static/app-tts.js?v={{ app_revision }}"></script>
+<script src="/static/app-transfer.js?v={{ app_revision }}"></script>
 <script src="/static/app.js?v={{ app_revision }}"></script>
 </body>
 </html>

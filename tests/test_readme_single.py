@@ -1,20 +1,29 @@
-"""Один README: заметки о выпусках — только в README.txt, не россыпью файлов.
+"""Документация: README.md (обзор, запуск, деплой), docs/ARCHITECTURE.md, CHANGELOG.md.
 
-С 2026-12-19 весь выпускной дневник сведён в корневой README.txt (93 разделов,
-от 7.6.9 до 5.9.0). Тест стережёт правило: в корне нет README-alpha*,
-README-FULL-PROJECT* и RELEASE-alpha*, а README.txt читается и содержит шапку,
-правило ведения и оглавление. tools/agent/README.md — не выпускная заметка,
-это документация подпапки агента, на неё ссылается workflow.
+Alpha 7.8.0: единый README.txt (500 КБ, 102 раздела) разобран на три документа:
+
+  * README.md — как запустить, что где лежит, как проверять, SLO;
+  * docs/ARCHITECTURE.md — как всё связано (create_app, extensions["rpg"], ход,
+    shared_state, логирование, фронтенд);
+  * CHANGELOG.md — история выпусков (перенесена из README.txt без переписывания).
+
+Тест стережёт правило: README.txt не возвращается, старые заметки о выпусках
+отдельных файлов не получают, а в CHANGELOG.md есть все секции Alpha.
 """
 import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-README = ROOT / "README.txt"
+README = ROOT / "README.md"
+ARCHITECTURE = ROOT / "docs" / "ARCHITECTURE.md"
+CHANGELOG = ROOT / "CHANGELOG.md"
 
-BAR = "=" * 80
-SECTION = re.compile(r"^={80}\n(.+)\n={80}$", re.M)
+SECTION = re.compile(r"^## Alpha (\d+(?:\.\d+)+)", re.M)
+
+
+def _alpha_sections(text):
+    return re.findall(r"^## Alpha (\d+(?:\.\d+)+)", text, re.M)
 
 
 class ReadmeSingleFile(unittest.TestCase):
@@ -22,31 +31,45 @@ class ReadmeSingleFile(unittest.TestCase):
         stray = sorted(p.name for p in ROOT.glob("README-alpha*"))
         stray += sorted(p.name for p in ROOT.glob("README-FULL-PROJECT*"))
         stray += sorted(p.name for p in ROOT.glob("RELEASE-alpha*"))
-        self.assertEqual(stray, [], "заметки о выпусках — только в README.txt")
+        self.assertEqual(stray, [], "заметки о выпусках — только в CHANGELOG.md")
 
-    def test_readme_exists_and_has_header(self):
+    def test_old_single_readme_is_gone(self):
+        self.assertFalse((ROOT / "README.txt").exists(),
+                         "README.txt разобран на README.md, docs/ARCHITECTURE.md и CHANGELOG.md")
+
+    def test_readme_overview(self):
         self.assertTrue(README.is_file())
         text = README.read_text(encoding="utf-8")
-        self.assertTrue(text.startswith("МИР — единый README"))
-        self.assertIn("Правило ведения", text)
-        self.assertIn("Оглавление", text)
+        self.assertIn("## Запуск локально", text)
+        self.assertIn("## Деплой", text)
+        self.assertIn("## Переменные окружения", text)
+        self.assertIn("CHANGELOG.md", text)
+        self.assertIn("docs/ARCHITECTURE.md", text)
+        self.assertLess(len(text.splitlines()), 400, "README — обзор, а не дневник")
 
-    def test_all_release_sections_are_here(self):
-        text = README.read_text(encoding="utf-8")
-        heads = SECTION.findall(text)
-        self.assertGreaterEqual(len(heads), 30)
-        self.assertTrue(heads[0].startswith("Alpha 7.7.4"))
-        self.assertTrue(heads[-1].startswith("Alpha 5.9.0"))
+    def test_architecture_document(self):
+        self.assertTrue(ARCHITECTURE.is_file())
+        text = ARCHITECTURE.read_text(encoding="utf-8")
+        for heading in ("create_app", 'extensions["rpg"]', "Один ход",
+                        "Состояние, общее для воркеров", "Логирование"):
+            self.assertIn(heading, text)
 
-    def test_toc_lists_every_section(self):
-        text = README.read_text(encoding="utf-8")
-        toc = re.search(r"\u041e\u0433\u043b\u0430\u0432\u043b\u0435\u043d\u0438\u0435\n-+\n(.*?)\n\n\n", text, re.S)
-        self.assertIsNotNone(toc, "оглавление не найдено")
-        # 6.1 — старый двухчастный номер: в заголовке он без третьей части.
-        listed = re.findall(r"^  Alpha (\d+(?:\.\d+)+)", toc.group(1), re.M)
-        heads = re.findall(r"^Alpha (\d+(?:\.\d+)+)", "\n".join(SECTION.findall(text)), re.M)
-        self.assertEqual(listed, heads)
-        self.assertEqual(len(listed), len(SECTION.findall(text)))
+    def test_changelog_holds_the_whole_history(self):
+        self.assertTrue(CHANGELOG.is_file())
+        text = CHANGELOG.read_text(encoding="utf-8")
+        heads = _alpha_sections(text)
+        self.assertGreaterEqual(len(heads), 100, "в истории потерялись разделы")
+        # От новых к старым: первая секция — последний выпуск, последняя — 5.9.0.
+        self.assertEqual(heads[-1], "5.9.0")
+        numbers = [tuple(int(part) for part in h.split(".")) for h in heads]
+        self.assertEqual(numbers, sorted(numbers, reverse=True))
+        # В истории есть повторяющиеся заголовки (6.0.0 — три разных снимка),
+        # поэтому неубывания требует только порядок, а не уникальность.
+
+    def test_changelog_header(self):
+        text = CHANGELOG.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("# CHANGELOG"))
+        self.assertIn("git log", text)
 
     def test_agent_readme_is_not_a_release_note(self):
         self.assertTrue((ROOT / "tools" / "agent" / "README.md").is_file())

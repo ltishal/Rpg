@@ -629,6 +629,9 @@ class TestChat:
             })
         assert response.status_code == 429
         assert "идёт ход мастера" in response.get_json()["error"]
+        # Alpha 7.8.0: клиенту нужен срок повтора — таймер в интерфейсе.
+        assert response.get_json()["retry_after"] == 5
+        assert response.headers["Retry-After"] == "5"
 
     def test_chat_prints_the_sheet_diag(self, client, game, capsys):
         with _chat_path(game, sheet="лист 10 симв (~3 ток)"):

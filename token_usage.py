@@ -3,6 +3,7 @@
 import math
 import json
 import os
+import re
 import secrets
 import sqlite3
 from contextlib import closing
@@ -51,6 +52,27 @@ def estimate(row, rates):
     return ((row["input_tokens"]-cached)*fresh + cached*hit + row["output_tokens"]*output)/1e6
 
 
+# Alpha 7.8.0: имена и типы колонок — только из этого списка. Раньше ALTER TABLE
+# собирался f-строкой из внутреннего кортежа; теперь имя сверяется с whitelist-ом,
+# а в SQL попадает только кавыченный идентификатор из него же — случайная правка
+# списка не превращается в инъекцию.
+USAGE_EXTRA_COLUMNS = (
+    ("latency_ms", "INTEGER"), ("cached_tokens", "INTEGER"), ("thinking_tokens", "INTEGER"),
+    ("scene_type", "TEXT"), ("sheet_diag", "TEXT"),
+)
+_USAGE_COLUMN_NAME = re.compile(r"^[a-z_][a-z0-9_]*$")
+_USAGE_COLUMN_KINDS = frozenset({"INTEGER", "TEXT", "REAL"})
+
+
+def _add_column_sql(name, kind):
+    """ALTER TABLE ADD COLUMN для колонки из whitelist-а USAGE_EXTRA_COLUMNS."""
+    if (name, kind) not in USAGE_EXTRA_COLUMNS or not _USAGE_COLUMN_NAME.match(name):
+        raise ValueError(f"неизвестная колонка model_usage: {name!r} {kind!r}")
+    if kind not in _USAGE_COLUMN_KINDS:
+        raise ValueError(f"неизвестный тип колонки model_usage: {kind!r}")
+    return f'ALTER TABLE model_usage ADD COLUMN "{name}" {kind}'
+
+
 class TokenUsage:
     def __init__(self, path):
         self.path = path
@@ -69,12 +91,10 @@ class TokenUsage:
             """)
             # Existing databases predate latency tracking; add it in place.
             columns = {row[1] for row in db.execute("PRAGMA table_info(model_usage)")}
-            for name, kind in (("latency_ms", "INTEGER"), ("cached_tokens", "INTEGER"),
-                               ("thinking_tokens", "INTEGER"), ("scene_type", "TEXT"),
-                               ("sheet_diag", "TEXT")):
+            for name, kind in USAGE_EXTRA_COLUMNS:
                 if name not in columns:
                     try:
-                        db.execute(f"ALTER TABLE model_usage ADD COLUMN {name} {kind}")
+                        db.execute(_add_column_sql(name, kind))
                     except sqlite3.OperationalError:
                         if name not in {r[1] for r in db.execute("PRAGMA table_info(model_usage)")}:
                             raise

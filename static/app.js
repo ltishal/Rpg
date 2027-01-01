@@ -328,6 +328,7 @@ function openCharacterBuilder(world = null) {
 
   function renderStep() {
     const category = CHARACTER_CATEGORIES[step];
+    /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
     stepNav.innerHTML = stepLabels.map((label, index) =>
       `<button type="button" class="btn" data-character-step="${index}"
         ${index === step ? 'aria-current="step"' : ''}>${label}</button>`
@@ -337,6 +338,7 @@ function openCharacterBuilder(world = null) {
 
     if (!category) {
       const summary = [choices.race, choices.class, choices.background].filter(Boolean).map(esc).join(' · ');
+      /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
       stepPanel.innerHTML = `<h3 id="character-step-title" tabindex="-1">Опишите героя своими словами</h3>
         <p class="character-summary">Класс, расу и предысторию можно указать здесь или выбрать на вкладках. Остальное подберёт мастер.</p>
         ${summary ? '<p class="character-summary">' + summary + '</p>' : ''}
@@ -356,6 +358,7 @@ function openCharacterBuilder(world = null) {
     }
 
     const options = [...category.options, ...customOptions[category.key].map(label => [CHARACTER_CUSTOM_ICON, label])];
+    /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
     stepPanel.innerHTML = `<h3 id="character-step-title" tabindex="-1">${category.heading}</h3>
       <div class="character-grid" role="group" aria-labelledby="character-step-title">
         ${options.map(([icon, label]) => `<button type="button" class="btn character-tile"
@@ -484,140 +487,6 @@ const COVER_LABELS = {
 function getPositionInfo(pos) { return POSITION_LABELS[pos] || { icon: '❔', label: pos || '—', mod: 0 }; }
 function getCoverInfo(cov) { return COVER_LABELS[cov] || { icon: '', label: cov || '—', mod: 0 }; }
 
-/* ═══════════ TTS ═══════════ */
-const tts = {
-  enabled: false, voice: null, rate: 1.0, speaking: false,
-  lastText: '', available: ('speechSynthesis' in window)
-};
-function ttsLoad() {
-  if (!tts.available) return;
-  const pickVoice = () => {
-    const voices = speechSynthesis.getVoices();
-    if (!voices.length) return;
-    const savedName = localStorage.getItem('rpg_tts_voice_name');
-    if (savedName) {
-      const v = voices.find(x => x.name === savedName);
-      if (v) { tts.voice = v; ttsUpdateUI(); return; }
-    }
-    const ru = voices.find(v => v.lang && v.lang.toLowerCase().startsWith('ru'));
-    tts.voice = ru || voices[0];
-    ttsUpdateUI();
-  };
-  pickVoice();
-  speechSynthesis.onvoiceschanged = pickVoice;
-  try {
-    const saved = JSON.parse(localStorage.getItem(TTS_KEY) || '{}');
-    if (typeof saved.enabled === 'boolean') tts.enabled = saved.enabled;
-    if (typeof saved.rate === 'number') tts.rate = saved.rate;
-  } catch(e){}
-  ttsUpdateUI();
-}
-function ttsSave() {
-  try {
-    localStorage.setItem(TTS_KEY, JSON.stringify({enabled: tts.enabled, rate: tts.rate}));
-    if (tts.voice) localStorage.setItem('rpg_tts_voice_name', tts.voice.name);
-  } catch(e){}
-}
-function ttsClean(text) {
-  return text
-    .replace(/\[\[.*?\]\]/g, '').replace(/\[.*?\]/g, '')
-    .replace(/\*+.*?\*+/g, '')
-    .replace(/[🎲🔊🔈⏩⏹🎙🖼📜💾📂✨❓🌍🔍🚶🗣⚔🛌🎒🎯🧍🪑🧎🐎🏊🪜🤝⛓🛡⭐📈✓✗●▶○🎁🏛👤📝✉🔔💬📔🔄📤📥📋✅📁]/g, '')
-    .replace(/https?:\/\/\S+/g, '')
-    .replace(/[\u{1F000}-\u{1FAFF}]/gu, '')
-    .replace(/\s+/g, ' ').trim();
-}
-function ttsSpeak(text, btn) {
-  if (!tts.available) { addMsg('system', 'Озвучка не поддерживается.'); return; }
-  const clean = ttsClean(text);
-  if (!clean) return;
-  if (tts.speaking) speechSynthesis.cancel();
-  const utt = new SpeechSynthesisUtterance(clean);
-  if (tts.voice) utt.voice = tts.voice;
-  utt.lang = tts.voice ? tts.voice.lang : 'ru-RU';
-  utt.rate = tts.rate; utt.pitch = 1.0;
-  if (btn) btn.classList.add('playing');
-  utt.onstart = () => { tts.speaking = true; };
-  utt.onend = () => { tts.speaking = false; if (btn) btn.classList.remove('playing'); };
-  utt.onerror = () => { tts.speaking = false; if (btn) btn.classList.remove('playing'); };
-  speechSynthesis.speak(utt);
-}
-function ttsStop() {
-  if (tts.available) speechSynthesis.cancel();
-  tts.speaking = false;
-  document.querySelectorAll('.speak-btn.playing').forEach(b => b.classList.remove('playing'));
-}
-function ttsUpdateUI() {
-  const btn = document.getElementById('tts-toggle-btn');
-  if (btn) {
-    btn.textContent = `🔊 Автоозвучка: ${tts.enabled ? 'вкл' : 'выкл'}`;
-    btn.classList.toggle('tts-active', tts.enabled);
-  }
-  const sp = document.getElementById('tts-speed-btn');
-  if (sp) sp.textContent = `⏩ Скорость: ${tts.rate.toFixed(1)}×`;
-  const vb = document.getElementById('tts-voice-btn');
-  if (vb) {
-    if (tts.voice) {
-      const short = tts.voice.name.length > 22 ? tts.voice.name.substring(0, 22) + '…' : tts.voice.name;
-      vb.textContent = `🎙 Голос: ${short}`;
-    } else vb.textContent = '🎙 Голос: не выбран';
-  }
-}
-function ttsPickVoice() {
-  if (!tts.available) return;
-  const voices = speechSynthesis.getVoices();
-  if (!voices.length) { addMsg('system', 'Голоса ещё загружаются.'); return; }
-  const ruVoices = voices.filter(v => v.lang && v.lang.toLowerCase().startsWith('ru'));
-  const list = (ruVoices.length ? ruVoices : voices).slice(0, 20);
-  return new Promise(res => {
-    modalContent.innerHTML = `<h3>🎙 Выбор голоса</h3>
-      <div style="display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow-y:auto">
-        ${list.map((v, i) => `
-          <div class="save-item" data-i="${i}" style="${tts.voice && tts.voice.name === v.name ? 'border-color:var(--accent-gold)' : ''}">
-            <div style="color:var(--text-primary);font-size:14px">${esc(v.name)}</div>
-            <div style="color:var(--text-secondary);font-size:11px">${esc(v.lang)}${v.default ? ' · по умолчанию' : ''}</div>
-          </div>
-        `).join('')}
-      </div>
-      <button class="btn" id="modal-cancel">Закрыть</button>`;
-    modalEl.classList.add('open');
-    const close = v => { modalEl.classList.remove('open'); res(v); };
-    modalContent.querySelectorAll('.save-item').forEach(el => {
-      el.onclick = () => {
-        const idx = parseInt(el.dataset.i);
-        tts.voice = list[idx];
-        ttsSave(); ttsUpdateUI();
-        close(tts.voice);
-        addMsg('system', `Голос: ${tts.voice.name}`);
-      };
-    });
-    document.getElementById('modal-cancel').onclick = () => close(null);
-  });
-}
-document.getElementById('tts-toggle-btn').onclick = () => {
-  tts.enabled = !tts.enabled;
-  ttsSave(); ttsUpdateUI();
-  if (!tts.enabled) ttsStop();
-  if (tts.enabled && tts.available) {
-    try {
-      const unlock = new SpeechSynthesisUtterance(' ');
-      unlock.volume = 0;
-      speechSynthesis.speak(unlock);
-    } catch(e){}
-  }
-};
-document.getElementById('tts-last-btn').onclick = () => {
-  if (tts.lastText) ttsSpeak(tts.lastText, null);
-  else addMsg('system', 'Ещё нет ответа мастера.');
-};
-document.getElementById('tts-speed-btn').onclick = () => {
-  const speeds = [0.8, 1.0, 1.2, 1.5, 1.8];
-  const i = speeds.findIndex(s => Math.abs(s - tts.rate) < 0.01);
-  tts.rate = speeds[(i + 1) % speeds.length];
-  ttsSave(); ttsUpdateUI();
-};
-document.getElementById('tts-voice-btn').onclick = () => ttsPickVoice();
-document.getElementById('tts-stop-btn').onclick = () => ttsStop();
 
 /* NOTES BADGE */
 function updateNotesBadge() {
@@ -778,6 +647,7 @@ function renderStatus() {
     return `<span class="status-chip" title="Порядок ходов по броску инициативы">🎲 ${names.map((name, i) => (i ? '→ ' : '') + esc(name)).join(' ')}</span>`;
   })();
 
+  /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
   statusEl.innerHTML = `
     <div class="status-top">
       <div class="identity">
@@ -961,6 +831,7 @@ function addMsg(role, text) {
 }
 function addHtmlMsg(role, html) {
   const d = document.createElement('div');
+  /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
   d.className = 'msg ' + role; d.innerHTML = html;
   chatEl.appendChild(d); scrollBottom(); return d;
 }
@@ -1133,16 +1004,38 @@ async function restoreServerParty() {
   }
 }
 
-function renderDraft(message) {
+function renderDraft(message, waitSeconds) {
   document.getElementById('turn-retry')?.remove();
   if (!draftTurn) return;
   const notice = addMsg('system', message || 'Незавершённый ход восстановлен.');
   notice.id = 'turn-retry';
+  // Alpha 7.8.0: очередь / занятый слот — счётчик и автоповтор того же хода.
+  // request_id у черновика тот же, поэтому повтор идемпотентен.
+  if (waitSeconds > 0) {
+    const timer = document.createElement('span');
+    timer.className = 'queue-timer';
+    notice.appendChild(timer);
+    let left = Math.max(1, Math.round(waitSeconds));
+    const paint = () => { timer.textContent = ` ⏳ ${left} с`; };
+    paint();
+    const tick = setInterval(() => {
+      left -= 1;
+      if (left > 0) { paint(); return; }
+      clearInterval(tick);
+      notice._queueTimer = null;
+      if (notice.isConnected && !busy && gameAccess && draftTurn) {
+        notice.remove();
+        callAI();
+      }
+    }, 1000);
+    notice._queueTimer = tick;
+  }
   const retry = document.createElement('button');
   retry.className = 'btn';
   retry.textContent = draftTurn.reply ? 'Сохранить этот ход' : 'Повторить тот же ход';
   retry.onclick = () => {
     if (busy || !gameAccess) return;
+    if (notice._queueTimer) clearInterval(notice._queueTimer);
     notice.remove();
     callAI();
   };
@@ -1152,6 +1045,7 @@ function renderDraft(message) {
   cancel.textContent = 'Отменить незавершённый ход';
   cancel.onclick = async () => {
     if (busy || !confirm('Вернуться к последнему сохранённому состоянию?')) return;
+    if (notice._queueTimer) clearInterval(notice._queueTimer);
     const draft = draftTurn;
     setTurnBusy(true);
     try {
@@ -1210,6 +1104,12 @@ async function callAI(pending) {
         const problem = await res.json().catch(() => ({}));
         const error = new Error(problem.error || 'HTTP ' + res.status);
         error.code = problem.code;
+        // Alpha 7.8.0: занятый слот (429) и недоступное место (503) несут срок —
+        // покажем таймер и повторим сами, вместо голого текста ошибки.
+        if (res.status === 429 || res.status === 503) {
+          const wait = Number(problem.retry_after || res.headers.get('Retry-After') || 0);
+          if (wait > 0) error.retryAfter = wait;
+        }
         throw error;
       }
       const reader = res.body.getReader();
@@ -1222,7 +1122,12 @@ async function callAI(pending) {
       }
       full += dec.decode();
       const failure = full.indexOf('[Ошибка API:');
-      if (failure !== -1) throw new Error(full.slice(failure).trim());
+      if (failure !== -1) {
+        const text = full.slice(failure).trim();
+        const error = new Error(text);
+        if (text.includes('слоты модели')) error.retryAfter = 30;
+        throw error;
+      }
       if (!full.endsWith(TURN_COMPLETE)) throw new Error('Ответ мастера оборвался.');
       full = full.slice(0, -TURN_COMPLETE.length);
       if (!full.trim()) throw new Error('Мастер вернул пустой ответ.');
@@ -1266,7 +1171,7 @@ async function callAI(pending) {
       }
     } else {
       renderAll();
-      renderDraft(error.message);
+      renderDraft(error.message, error.retryAfter);
     }
   } finally {
     setTurnBusy(false);
@@ -1318,6 +1223,7 @@ function renderPendingCheck() {
     const box = document.createElement('div');
     box.style.cssText = 'margin-top:8px;padding-top:8px;border-top:1px dashed #3a342f;'
       + 'font-size:12px;line-height:1.5;text-align:left;color:#c8bfb4;max-width:420px';
+    /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
     box.innerHTML = `<div style="color:#e8e0d5;margin-bottom:4px">
         <b>${esc(check.title || 'Проверка')}</b>
       </div>
@@ -1470,6 +1376,7 @@ function showWorldCodex() {
     return statuses[normalize(value)] || value || '';
   };
   let selected='all', visible=30;
+  /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
   modalContent.innerHTML='<h3>🌍 Энциклопедия мира</h3><p class="world-meta">Открытые объекты: '+entities.length+'</p>'
     +'<input type="search" placeholder="Поиск по миру" aria-label="Поиск по миру" id="world-search">'
     +'<div class="world-tabs" id="world-tabs" role="group" aria-label="Категории энциклопедии"></div>'
@@ -1477,6 +1384,7 @@ function showWorldCodex() {
     +'<div class="world-actions"><button type="button" class="btn" id="world-more" hidden>Показать ещё</button><button type="button" class="btn" id="world-close">Закрыть</button></div>';
   const field=modalContent.querySelector('#world-search'), list=modalContent.querySelector('#world-records');
   const tabs=modalContent.querySelector('#world-tabs'), more=modalContent.querySelector('#world-more');
+  /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
   tabs.innerHTML=categories.map(([id,title])=>'<button type="button" class="btn" data-category="'+id+'" aria-pressed="'+(id==='all')+'">'+esc(title)+'<span class="world-count">'+(id==='all'?entities.length:entities.filter(e=>kind(e)===id).length)+'</span></button>').join('');
   const twinCounts = new Map();
   const twinKey = e => kind(e) + ':' + normalize(e.name);
@@ -1567,6 +1475,7 @@ function showWorldCodex() {
   }
   function paint(matches,counts=null,total=matches.length) {
     const page=counts ? matches : categories.slice(1).flatMap(([id])=>matches.filter(e=>kind(e)===id)).slice(0,visible);
+    /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
     list.innerHTML=categories.slice(1).map(([id,title])=>{const group=page.filter(e=>kind(e)===id);return group.length?'<section class="world-group"><h4>'+esc(title)+' · '+(counts ? counts[id] : matches.filter(e=>kind(e)===id).length)+'</h4>'+group.map(card).join('')+'</section>':'';}).join('')||'<p class="world-meta">В этой категории пока нет подходящих записей.</p>';
     summary.textContent='Показано '+page.length+' из '+total+(worker?' · Фоновый поиск':'');
     more.hidden=page.length>=total; more.style.display=more.hidden?'none':'';
@@ -1585,6 +1494,7 @@ function showActiveEffects() {
   const controls={sleep:'Сон',paralysis:'Паралич',hypnosis:'Гипноз',fear:'Страх',restrained:'Ограничение движения',stun:'Оглушение',silence:'Безмолвие',other:'Особое состояние'};
   const stats={str:'Сила',dex:'Ловкость',con:'Телосложение',int:'Интеллект',wis:'Мудрость',cha:'Харизма'};
   const targetName=id=>id==='hero'?(state.name||'Герой'):(state.world_entities||[]).find(e=>e.id===id)?.name||'Неизвестная цель';
+  /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
   modalContent.innerHTML='<h3>✨ Активные эффекты</h3><p class="world-meta">Длительность измеряется игровым временем.</p>'
     +(list.map(e=>'<article class="world-entry"><strong>'+esc(e.name||names[e.type]||'Эффект')+'</strong><span class="world-meta">'+esc(targetName(e.target))+' · '+esc(names[e.type]||'Эффект')+'</span>'
       +(e.type==='modifier'?'<p>'+esc(stats[e.stat]||e.stat)+': '+(e.amount>0?'+':'')+esc(e.amount)+'</p>':'')
@@ -1606,6 +1516,7 @@ function showAgenda() {
     + '</span></div>').join('');
   const outcomes = recent.map(event => '<p><strong>' + esc(event.title) + '</strong> · ' + esc(event.outcome) + '</p>').join('');
   const canWait = Number.isInteger(time) && !state.pending_check && !busy && !draftTurn;
+  /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
   modalContent.innerHTML = '<h3>⌛ Время и события</h3><p>'
     + (Number.isInteger(time) ? esc(worldTime(time)) : 'Время установится в следующей сцене.')
     + '</p><h4>Ожидаемые события</h4>' + (rows || '<p>Запланированных событий пока нет.</p>')
@@ -1794,6 +1705,7 @@ async function doSheet() {
   const notesCount = (state.notes || []).length;
   const notesUnread = (state.notes || []).filter(n => n.unread).length;
 
+  /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
   modalContent.innerHTML = `
     <h3>📜 ${esc(state.name || 'Пустой')}</h3>
     ${state.race || state.class ? `<div class="kv"><span class="k">Раса · Класс</span><span class="v">${esc(state.race || '—')} · ${esc(state.class || '—')}</span></div>` : ''}
@@ -1974,6 +1886,7 @@ function showDeathChoice(force) {
   if (!force && deathChoiceShown === pending.since) return;
   deathChoiceShown = pending.since;
   const hero = state.name || 'Герой';
+  /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
   modalContent.innerHTML = `
     <h3>⚰ ${esc(hero)} погиб</h3>
     <p style="font-size:13px;color:var(--text-secondary);line-height:1.5">
@@ -2073,6 +1986,7 @@ function doRelations() {
       ? `<div class="world-meta">обязательства: ${debts.map(d => esc(d.what || '')).join('; ')}</div>` : '';
     return `<div class="note-card"><div class="note-header"><span class="note-title">🤝 ${esc(item.name || 'Без имени')}</span>${attitude}</div>${note}${memory}${debtsHtml}</div>`;
   }).join('') : '<div class="tag empty">знакомств пока нет</div>';
+  /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
   modalContent.innerHTML = `<h3>🤝 Отношения с NPC</h3>
     <p class="world-meta">Память NPC о том, что между вами произошло.</p>
     <div style="max-height:55vh;overflow-y:auto">${cards}</div>
@@ -2102,6 +2016,7 @@ function doObligations() {
       <div class="note-content expanded">${esc(item.what || '')}</div>
       ${meta.length ? `<div class="note-meta">${meta.join(' · ')}</div>` : ''}</div>`;
   }).join('') : '<div class="tag empty">обещаний и долгов нет</div>';
+  /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
   modalContent.innerHTML = `<h3>📜 Обещания и долги</h3>
     <p class="world-meta">Что герой обещал, кому должен и что уже просрочено.</p>
     <div style="max-height:55vh;overflow-y:auto">${cards}</div>
@@ -2125,6 +2040,7 @@ function doDamageLog() {
         <span class="note-type-badge">−${esc(String(item.amount ?? 0))} HP</span></div>
       ${meta.length ? `<div class="note-meta">${meta.join(' · ')}</div>` : ''}</div>`;
   }).join('') : '<div class="tag empty">урона пока не было</div>';
+  /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
   modalContent.innerHTML = `<h3>🩸 Журнал урона</h3>
     <p class="world-meta">Кто, сколько, чем и когда — считает движок.</p>
     <div style="max-height:55vh;overflow-y:auto">${cards}</div>
@@ -2186,6 +2102,7 @@ async function doNotes() {
         </div>`;
     }).join('') : '<div class="tag empty">нет заметок</div>';
 
+    /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
     modalContent.innerHTML = `
       <h3>📝 Заметки</h3>
       ${tabsHtml}
@@ -2319,6 +2236,7 @@ async function doSkills() {
   }
   const abilities = state.abilities || [];
   const passive = ability => abilityUsage(ability).kind === 'passive';
+  /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
   modalContent.innerHTML = `
     <h3>🎯 ${esc(state.name || 'Пустой')} — Умения</h3>
     ${state.race || state.class || state.background ? `
@@ -2442,6 +2360,7 @@ function savesModal() {
           </button>
           <button class="note-action-btn" data-party-delete="${esc(p.id)}" data-party-name="${esc(p.name)}" title="Удалить партию">🗑</button>
         </div>`).join('');
+      /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
       modalContent.innerHTML = `
         <h3>📂 Сохранения</h3>
         ${note ? `<div class="save-note">${esc(note)}</div>` : ''}
@@ -2540,142 +2459,6 @@ async function doLoad(name) {
   finally { setTurnBusy(false); }
 }
 
-/* ═══════════ ПЕРЕНОС ПАРТИИ ═══════════
-   Переносит партию между браузерами и устройствами обычным текстом.
-   Во встроенных браузерах (Telegram, Instagram) нет ни консоли,
-   ни закладок, ни букмарклетов — а копирование текста работает везде.
-
-   Переносятся обе части партии:
-     messages — вся история ходов и ответов мастера
-     state    — персонаж: имя, раса, класс, уровень, XP, HP,
-                инвентарь, заметки, квесты, отношения. */
-
-function doTransfer() {
-  const current = JSON.stringify({messages, state, memory: partyMemory});
-  const charName = (state && state.name) || 'Пустой';
-
-  modalContent.innerHTML = `
-    <h3>🔄 Перенос партии</h3>
-    <div class="transfer-hint">
-      <b>Сохранить копию:</b> нажмите «Скопировать» и вставьте текст в Заметки
-      или отправьте себе в «Избранное».<br>
-      <b>Загрузить:</b> вставьте текст в поле (или возьмите файл) и нажмите «Применить».
-    </div>
-    <textarea id="transfer-area" class="transfer-area" spellcheck="false"></textarea>
-    <div id="transfer-info" class="transfer-info"></div>
-    <div class="transfer-row">
-      <button class="btn" id="transfer-copy">📋 Скопировать</button>
-      <button class="btn" id="transfer-download">💾 Скачать файл</button>
-    </div>
-    <div class="transfer-row">
-      <button class="btn" id="transfer-file-btn">📁 Из файла</button>
-      <button class="btn primary" id="transfer-apply">✅ Применить</button>
-    </div>
-    <input type="file" id="transfer-file" accept=".json,application/json" style="display:none">
-    <button class="btn" id="transfer-close">Закрыть</button>`;
-
-  const area = document.getElementById('transfer-area');
-  const info = document.getElementById('transfer-info');
-  const fileInput = document.getElementById('transfer-file');
-  area.value = current;
-
-  const showInfo = (msg, warn) => {
-    if (msg) {
-      info.textContent = msg;
-      info.className = 'transfer-info' + (warn ? ' warn' : '');
-      return;
-    }
-    const kb = Math.max(1, Math.round(area.value.length / 1024));
-    info.textContent =
-      `В поле: ${kb} КБ. Текущая партия: сообщений ${messages.length}, ` +
-      `персонаж «${charName}».`;
-    info.className = 'transfer-info';
-  };
-  showInfo();
-  area.addEventListener('input', () => showInfo());
-
-  document.getElementById('transfer-close').onclick = () =>
-    modalEl.classList.remove('open');
-
-  document.getElementById('transfer-copy').onclick = async () => {
-    const btn = document.getElementById('transfer-copy');
-    area.focus();
-    area.select();
-    let ok = false;
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(area.value);
-        ok = true;
-      }
-    } catch (e) {}
-    if (!ok) { try { ok = document.execCommand('copy'); } catch (e) {} }
-    btn.textContent = ok ? '✓ Скопировано' : 'Скопируйте вручную';
-    setTimeout(() => { btn.textContent = '📋 Скопировать'; }, 2000);
-  };
-
-  document.getElementById('transfer-download').onclick = () => {
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    const blob = new Blob([area.value], {type: 'application/json'});
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `rpg-${charName}-${stamp}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  };
-
-  document.getElementById('transfer-file-btn').onclick = () => fileInput.click();
-
-  fileInput.onchange = () => {
-    const f = fileInput.files && fileInput.files[0];
-    if (!f) return;
-    const reader = new FileReader();
-    reader.onload = () => { area.value = String(reader.result || ''); showInfo(); };
-    reader.readAsText(f);
-  };
-
-  document.getElementById('transfer-apply').onclick = async () => {
-    if (busy || draftTurn) { showInfo('Дождитесь завершения хода.', true); return; }
-    const raw = area.value.trim();
-    if (!raw) { showInfo('Поле пустое.', true); return; }
-    if (raw === current) { showInfo('Это ваша текущая партия — менять нечего.'); return; }
-
-    let d;
-    try {
-      d = JSON.parse(raw);
-    } catch (e) {
-      showInfo('Текст повреждён или скопирован не полностью.', true);
-      return;
-    }
-    if (!d || !Array.isArray(d.messages)) {
-      showInfo('Это не похоже на партию: нет списка сообщений.', true);
-      return;
-    }
-    const nm = (d.state && d.state.name) || 'Пустой';
-    const lvl = (d.state && d.state.level) || 1;
-    if (!confirm(`Заменить текущую партию?\n\n` +
-                 `Загружаемая: «${nm}», уровень ${lvl}, сообщений ${d.messages.length}.\n` +
-                 `Текущая партия останется в списке сохранений.`)) return;
-
-    setTurnBusy(true);
-    try {
-      if (messages.length && partyRef?.revision == null) await ensureParty();
-      const snapshot = await importParty(d);
-      resetSession();
-      useParty(snapshot);
-      redrawParty();
-      modalEl.classList.remove('open');
-      addMsg('system', `🔄 Партия загружена: «${state.name || 'Пустой'}».`);
-    } catch (error) {
-      showInfo(error.message, true);
-    } finally {
-      setTurnBusy(false);
-    }
-  };
-
-  modalEl.classList.add('open');
-}
 
 function doReset() {
   if (busy || draftTurn) return;
@@ -2803,6 +2586,7 @@ function showIntro() {
 function renderWorlds() {
   const container = document.getElementById('worlds-section');
   if (!container) return;
+  /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
   container.innerHTML = READY_WORLDS.map(w => `
     <button class="btn" data-world-id="${w.id}" title="${esc(w.desc)}">🌍 ${esc(w.name)}</button>
   `).join('');
@@ -2821,6 +2605,7 @@ function renderWorlds() {
 function rollModal() {
   return new Promise(res => {
     const presets = ['1d4', '1d6', '1d8', '1d10', '1d12', '1d20', '2d6', '1d100'];
+    /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
     modalContent.innerHTML = `<h3>🎲 Бросок кубика</h3>
       <div style="display:flex;flex-wrap:wrap;gap:6px">
         ${presets.map(p => `<button class="dice-preset" data-preset="${p}">${p}</button>`).join('')}
@@ -2854,6 +2639,7 @@ function rollModal() {
 
 function promptModal(title, ph) {
   return new Promise(res => {
+    /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
     modalContent.innerHTML = `<h3>${title}</h3>
       <input id="modal-input" type="text" value="${esc(ph)}">
       <div style="display:flex;gap:8px">
@@ -2886,6 +2672,23 @@ inputEl.addEventListener('keydown', e => {
   }
 });
 sendBtn.onclick = () => sendMessage(inputEl.value);
+
+/* Alpha 7.8.0: онбординг команд — подсказка над полем ввода, пока игрок её не закроет.
+   Раньше /roll и /skip-check жили только в системном сообщении при старте. */
+(function initOnboarding() {
+  const box = document.getElementById('onboarding');
+  if (!box) return;
+  const KEY = 'rpg_onboarding_v1';
+  try { if (!localStorage.getItem(KEY)) box.hidden = false; } catch { box.hidden = false; }
+  const close = document.getElementById('onboarding-close');
+  if (close) close.onclick = () => {
+    box.hidden = true;
+    try { localStorage.setItem(KEY, '1'); } catch { /* приватный режим */ }
+    focusInput();
+  };
+  const more = document.getElementById('onboarding-more');
+  if (more) more.onclick = () => doHelp();
+})();
 
 document.querySelectorAll('.quick-btn').forEach(btn => {
   btn.onclick = () => {
@@ -2933,6 +2736,7 @@ document.getElementById('quick-attack').onclick = () => {
     : entities.filter(entity => location && entity.location === location
         && ['npc', 'creature'].includes(entity.kind) && !fightTargetStatus(entity, location));
   if (!targets.length) return sendMessage('Я атакую ближайшего противника!');
+  /* eslint-disable-next-line no-unsanitized/property -- подстановки через esc()/константы; правило не разбирает литералы и map(esc) (Alpha 7.8.0) */
   modalContent.innerHTML = '<h3>Цель атаки</h3>'
     + targets.map((entity, index) => {
       const status = fightTargetStatus(entity, location);

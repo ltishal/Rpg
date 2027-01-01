@@ -41,6 +41,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -q -r requirements.txt pytest pyyaml coverage ruff
 
+      # Alpha 7.8.2: пинованные версии проверяются на известные CVE при каждом прогоне.
+      - name: Аудит зависимостей (pip-audit)
+        run: |
+          pip install -q pip-audit
+          pip-audit -r requirements.txt
+
       - name: Тесты
         run: coverage run -m pytest -q
 
@@ -53,7 +59,14 @@ jobs:
       - name: Скрипт страницы — синтаксис и чистая логика
         run: |
           node --check static/app.js
+          node --check static/app-tts.js
+          node --check static/app-transfer.js
           node tests/js/app_logic.test.cjs
+
+      - name: ESLint — клиент (no-unsanitized)
+        run: |
+          npm ci --no-audit --no-fund
+          npx eslint static
 
       - name: Eval — scripted-прогон сверяется с отчётом
         run: |
@@ -75,6 +88,24 @@ jobs:
               sys.exit(1)
 
           print(f"eval scripted: совпадает ({len(fresh['rows'])} строк)")
+          PY
+
+      - name: Eval — judge, scripted-судья сверяется с историей
+        run: |
+          python -m eval.judge --provider scripted --out /tmp/judge-scripted > /dev/null
+          python - <<'PY'
+          import json, pathlib, sys
+
+          fresh = json.loads(pathlib.Path("/tmp/judge-scripted").read_text(encoding="utf-8"))
+          history = json.loads(pathlib.Path("eval/judge-history.json").read_text(encoding="utf-8"))
+          saved = history[-1]
+
+          if fresh["summary"] != saved["summary"]:
+              print("eval/judge-history.json устарел: summary разошёлся с текущим прогоном.")
+              print("Перегенерируйте: python -m eval.judge --provider scripted --record")
+              sys.exit(1)
+
+          print(f"eval judge scripted: совпадает ({fresh['summary']['turns']} ходов)")
           PY
 
       - name: Инварианты — сплошной аудит

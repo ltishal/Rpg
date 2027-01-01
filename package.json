@@ -1,0 +1,12 @@
+{
+  "name": "rpg-ai-master-frontend",
+  "private": true,
+  "description": "Проверки клиента static/*.js без сборщика: ESLint + no-unsanitized.",
+  "scripts": {
+    "lint": "eslint static"
+  },
+  "devDependencies": {
+    "eslint": "9.39.5",
+    "eslint-plugin-no-unsanitized": "4.1.5"
+  }
+}

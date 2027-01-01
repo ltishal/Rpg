@@ -106,10 +106,14 @@ def test_small_json_is_not_compressed(client):
     assert len(response.data) < 1024
 
 
-def test_html_is_not_a_json_target(client):
+def test_html_is_compressed_as_well(client):
+    # Alpha 7.8.0: страница тоже едет сжатой — раньше gzip касался только JSON.
     response = client.get("/", headers={"Accept-Encoding": "gzip"})
     assert response.mimetype == "text/html"
-    assert response.headers.get("Content-Encoding") is None
+    assert response.headers.get("Content-Encoding") == "gzip"
+    assert gzip.decompress(response.data).lstrip().lower().startswith(b"<!doctype")
+    plain = client.get("/")
+    assert plain.headers.get("Content-Encoding") is None
 
 
 def test_stream_events_are_not_compressed(game):

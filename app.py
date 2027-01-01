@@ -22,7 +22,7 @@ from time import monotonic, perf_counter, sleep
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from flask import Flask, request, jsonify, Response, render_template, stream_with_context  # noqa: F401
+from flask import Flask, g, request, jsonify, Response, render_template, stream_with_context  # noqa: F401
 from itsdangerous import URLSafeSerializer
 from openai import OpenAI
 
@@ -44,6 +44,11 @@ from engine.rolls import resolve_roll, roll_dice, signed_roll  # noqa: F401
 from engine.turn_protocol import check_delta_types, payload_json
 from engine.provider import ProviderConfigError, resolve_provider
 from copy import deepcopy
+from app_config import Config
+from engine.shared_state import LlmSemaphore, OwnerSlots, PresenceMap, SummaryStore
+from engine.logging_setup import (
+    TURN_ID_HEADER, configure as _configure_logging, logger as _log_get,
+)
 
 from engine.journal import inert_fields, journal_from_env, meaningful_changes, refused_fields
 from journal_admin import journal_view
@@ -62,11 +67,14 @@ from party_store import PartyConflict, PartyMissing, PartyStore
 from token_usage import TokenUsage
 
 BASE_DIR = Path(__file__).resolve().parent
+_configure_logging()
+log = _log_get("app")
 # Версия сборки, а не дата сборки. Рукописная дата здесь один раз уже соврала: код 5.9.8
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.7.4"
+APP_REVISION = "world-alpha7.8.0"
+CONFIG = Config.from_env()
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100
 QWEN_STATE_SETUP_LIMIT = 2200
@@ -79,7 +87,7 @@ def _load_env():
     try:
         from dotenv import load_dotenv
     except ImportError:
-        print("[boot] python-dotenv не установлен — читаю только окружение", flush=True)
+        log.info("python-dotenv не установлен — читаю только окружение")
         return None
     for name in (".env", "_.env", "env", "env.txt"):
         path = BASE_DIR / name
@@ -92,15 +100,12 @@ def _load_env():
 
 _ENV_FILE = _load_env()
 
-app = Flask(__name__)
-# Кириллица в JSON не должна раздуваться до \uXXXX: одна буква — 6 байт вместо 2.
-# jsonify по умолчанию экранирует всё не-ASCII; форма JSON при этом та же.
-if hasattr(app, "json"):
-    app.json.ensure_ascii = False
-if hasattr(app,"config"):
-    app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
+# Alpha 7.8.0: приложение создаёт фабрика create_app() внизу файла. Здесь — только
+# имя, чтобы функции ниже, которые читают app.logger / app.make_response, не падали
+# при импорте: к моменту первого запроса оно уже указывает на созданное приложение.
+app = None
 
-LLM_TIMEOUT = float(os.getenv("LLM_TIMEOUT", "300"))
+LLM_TIMEOUT = CONFIG.llm_timeout
 try:
     PROVIDER_CONFIG = resolve_provider(os.environ)
 except ProviderConfigError as exc:
@@ -127,57 +132,55 @@ if USE_YANDEX:
     client_options["project"] = YANDEX_FOLDER_ID
 
 if PROVIDER_CONFIG.note:
-    print(f"[provider] {PROVIDER_CONFIG.note}", flush=True)
+    log.info("провайдер: %s", PROVIDER_CONFIG.note)
 
 client = OpenAI(api_key=API_KEY, base_url=BASE_URL, **client_options)
 ROLL_SIGNER = URLSafeSerializer(os.getenv("ROLL_SIGNING_KEY") or API_KEY, salt="rpg-dice-v1")
 
 # Без отдельных настроек служебные запросы используют основную модель.
-EXTRACT_MODEL = _model_id((os.getenv("EXTRACT_MODEL") or "").strip() or MODEL)
-SUMMARY_MODEL = _model_id((os.getenv("SUMMARY_MODEL") or "").strip() or MODEL)
+EXTRACT_MODEL = _model_id(CONFIG.extract_model or MODEL)
+SUMMARY_MODEL = _model_id(CONFIG.summary_model or MODEL)
 
 # ─── Длина ответа мастера и бюджет хода ───────────────────────────────────
 # Эти константы объявлены до первого print(): модуль выполняется сверху вниз,
 # и обращение к ним выше определения роняло воркер с NameError.
 # Ориентир: ~7000 токенов на обычный ход (ответ мастера + лист + свёртка).
 # presence_penalty снят: он подталкивал модель к раннему завершению ответа.
-FREQ_PENALTY = float(os.getenv("OPENAI_FREQ_PENALTY", "0.15"))
-PRES_PENALTY = float(os.getenv("OPENAI_PRES_PENALTY", "0.0"))
-NARRATION_MAX_TOKENS = max(256, int(os.getenv("NARRATION_MAX_TOKENS", "2300")))
-INLINE_STATE_ENABLED = os.getenv("INLINE_STATE_ENABLED", "1").strip().lower() in {"1", "true", "yes"}
+FREQ_PENALTY = CONFIG.freq_penalty
+PRES_PENALTY = CONFIG.pres_penalty
+NARRATION_MAX_TOKENS = CONFIG.narration_max_tokens
+INLINE_STATE_ENABLED = CONFIG.inline_state_enabled
 # 7.0.0: сводка хода. Движок сам читает рассказ и считает время, урон и монеты
 # (engine/brief.py); рассказчик дельту не приносит, отдельного вызова модели нет.
 # По умолчанию выключено: старые тесты и eval меряют прежний путь, и включать
 # его надо осознанно, одной переменной.
-ENGINE_BRIEF = os.getenv("ENGINE_BRIEF", "0").strip().lower() in {"1", "true", "yes"}
-INLINE_STATE_EXTRA_TOKENS = max(256, int(os.getenv("INLINE_STATE_EXTRA_TOKENS", "700")))
+ENGINE_BRIEF = CONFIG.engine_brief
+INLINE_STATE_EXTRA_TOKENS = CONFIG.inline_state_extra_tokens
 # Создание героя длиннее: блок листа плюс открывающая сцена. 2200, потому что
 # обрыв на середине листа стоит целого хода.
-NARRATION_SETUP_TOKENS = max(256, int(os.getenv("NARRATION_SETUP_TOKENS", "2200")))
+NARRATION_SETUP_TOKENS = CONFIG.narration_setup_tokens
 # Повтор при пустом или оборванном ответе: лимит выше, рассуждения выключены.
-NARRATION_RETRY_TOKENS = max(NARRATION_SETUP_TOKENS, NARRATION_MAX_TOKENS,
-                             int(os.getenv("NARRATION_RETRY_TOKENS", "2600")))
-NARRATION_RETRY_EFFORT = (os.getenv("NARRATION_RETRY_EFFORT") or "none").strip()
+NARRATION_RETRY_TOKENS = CONFIG.narration_retry_tokens
+NARRATION_RETRY_EFFORT = CONFIG.narration_retry_effort
 # Необязательно: "none", "minimal" или "low" — если модель тратит вывод на рассуждения.
-CHAT_REASONING_EFFORT = (os.getenv("CHAT_REASONING_EFFORT") or "").strip()
+CHAT_REASONING_EFFORT = CONFIG.chat_reasoning_effort
 
 # Что выяснилось про параметр рассуждений у текущей модели (память процесса):
 #   None — ещё не проверяли, "" — провайдер параметр не принимает,
 #   иначе — режим, который сработал. Так повтор не оплачивается каждый ход.
 _REASONING_STATE = {"fix": None}
 
-print(
-    f"[boot] app_revision={APP_REVISION} | env={_ENV_FILE.name if _ENV_FILE else 'нет (только переменные окружения)'} | "
-    f"provider={PROVIDER} | model={MODEL} | base_url={BASE_URL or 'https://api.openai.com/v1'} | "
-    f"timeout={LLM_TIMEOUT:g}s | narration_max_tokens={NARRATION_MAX_TOKENS} | "
-    f"narration_setup_tokens={NARRATION_SETUP_TOKENS}",
-    flush=True,
+log.info(
+    "boot app_revision=%s | env=%s | provider=%s | model=%s | base_url=%s | "
+    "timeout=%gs | narration_max_tokens=%s | narration_setup_tokens=%s",
+    APP_REVISION, _ENV_FILE.name if _ENV_FILE else "нет (только переменные окружения)",
+    PROVIDER, MODEL, BASE_URL or "https://api.openai.com/v1", LLM_TIMEOUT,
+    NARRATION_MAX_TOKENS, NARRATION_SETUP_TOKENS,
 )
 if BASE_URL and ("127.0.0.1" in BASE_URL or "localhost" in BASE_URL):
-    print(
-        "[boot] ВНИМАНИЕ: base_url указывает на localhost. Это работает только если "
-        "Ollama запущена на ТОЙ ЖЕ машине, что и этот процесс. На Railway так нельзя.",
-        flush=True,
+    log.warning(
+        "base_url указывает на localhost. Это работает только если Ollama запущена на "
+        "ТОЙ ЖЕ машине, что и этот процесс. На Railway так нельзя.",
     )
 
 
@@ -191,10 +194,9 @@ def _saves_dir():
         probe.write_text("ok", encoding="utf-8")
         probe.unlink()
     except OSError as exc:
-        print(
-            f"[boot] ВНИМАНИЕ: {path} недоступен для записи ({exc}). "
-            "Сохранения работать не будут — подключите Volume и задайте SAVES_DIR.",
-            flush=True,
+        log.warning(
+            "%s недоступен для записи (%s). Сохранения работать не будут — "
+            "подключите Volume и задайте SAVES_DIR.", path, exc,
         )
     return path
 
@@ -207,15 +209,15 @@ PARTIES.initialize()
 # Alpha 7.5.8: целостность базы видна сразу при старте. Битый файл не остаётся
 # до первого хода: пробуем откатиться на самую свежую целую копию из backups/.
 if PARTIES.integrity != "ok":
-    print(f"[boot] ВНИМАНИЕ: quick_check parties.sqlite3: {PARTIES.integrity}", flush=True)
+    log.warning("quick_check parties.sqlite3: %s", PARTIES.integrity)
     restored = PARTIES.restore_latest()
     if restored:
-        print(f"[boot] parties.sqlite3 восстановлена из {restored.name}, "
-              f"quick_check: {PARTIES.integrity}", flush=True)
+        log.warning("parties.sqlite3 восстановлена из %s, quick_check: %s",
+                    restored.name, PARTIES.integrity)
     else:
-        print("[boot] целой копии в backups/ нет или восстановление не удалось", flush=True)
+        log.error("целой копии в backups/ нет или восстановление не удалось")
 else:
-    print("[boot] quick_check parties.sqlite3: ok", flush=True)
+    log.info("quick_check parties.sqlite3: ok")
 # Alpha 7.6.6: дневного предела по умолчанию нет. Чтобы вернуть — задайте в окружении
 # API_DAILY_CALLS=3000, API_OWNER_DAILY_CALLS=150, API_DAILY_UNITS=30000000
 # (0 / off / none / пусто — снова без предела). Счётчики расходов пишутся как раньше.
@@ -234,21 +236,24 @@ def _paid_completion(**options):
     API_BUDGET.reserve(owner, estimated_units(options))
     return client.chat.completions.create(**options)
 
-app.add_url_rule("/admin/tokens", view_func=TOKEN_USAGE.dashboard)
-# Turns have to be able to leave the server, or the eval corpus stays a theory forever.
-app.add_url_rule("/admin/journal", view_func=journal_view(JOURNAL))
 
 # ─── Лимит параллельных обращений к модели ────────────────────────────────
 # Живёт в памяти процесса: держите РОВНО ОДИН воркер gunicorn,
 # иначе лимит умножится на число воркеров.
-LLM_MAX_CONCURRENT = max(1, int(os.getenv("LLM_MAX_CONCURRENT", "2")))
-LLM_QUEUE_TIMEOUT = float(os.getenv("LLM_QUEUE_TIMEOUT", "120"))
-LLM_SEM = threading.BoundedSemaphore(LLM_MAX_CONCURRENT)
+LLM_MAX_CONCURRENT = CONFIG.llm_max_concurrent
+LLM_QUEUE_TIMEOUT = CONFIG.llm_queue_timeout
+# Alpha 7.8.0: слоты модели, слоты владельцев, присутствие и память сводки лежат в
+# SQLite (saves/shared_state.sqlite3), а не в памяти процесса, — поэтому воркеров
+# может быть больше одного (gunicorn.conf.py: workers = 2). TTL слота: дольше одного
+# хода с очередью, чтобы убитый воркер не держал слот вечно.
+SHARED_STATE_PATH = SAVES_DIR / "shared_state.sqlite3"
+LLM_SLOT_TTL = max(60.0, LLM_TIMEOUT + 30)
+LLM_SEM = LlmSemaphore(SHARED_STATE_PATH, LLM_MAX_CONCURRENT, LLM_SLOT_TTL)
 
 
 @contextmanager
 def llm_slot(timeout=None):
-    """Контекст, дающий слот на обращение к модели.
+    """Контекст, дающий слот на обращение к модели (семафор в SQLite, общий для воркеров).
 
     yield True  — слот получен;
     yield False — очередь переполнена, обращаться не надо.
@@ -263,31 +268,25 @@ def llm_slot(timeout=None):
 
 # Alpha 7.5.7: один активный ход мастера на владельца. Две вкладки одного игрока
 # не занимают два слота модели: вторая получает 429 и ждёт ответа первой.
-_OWNER_SLOTS_LOCK = threading.Lock()
-_OWNER_SLOTS = set()
+OWNER_SLOTS = OwnerSlots(SHARED_STATE_PATH, max(60.0, LLM_TIMEOUT + LLM_QUEUE_TIMEOUT + 30))
 
 
 def owner_slot(owner):
-    """Занять слот хода владельца. False — у него уже идёт генерация."""
+    """Занять слот хода владельца (таблица owner_slot в SQLite). False — у него уже идёт генерация."""
     if not owner:
         return True
-    with _OWNER_SLOTS_LOCK:
-        if owner in _OWNER_SLOTS:
-            return False
-        _OWNER_SLOTS.add(owner)
-    return True
+    return OWNER_SLOTS.acquire(owner)
 
 
 def release_owner_slot(owner):
     if not owner:
         return
-    with _OWNER_SLOTS_LOCK:
-        _OWNER_SLOTS.discard(owner)
+    OWNER_SLOTS.release(owner)
 
 
 # Alpha 7.5.7: короткий повтор после 429/502/503/504 — провайдер моргнул, ход не потерян.
-LLM_RETRIES = max(0, int(os.getenv("LLM_RETRIES", "1")))
-LLM_RETRY_PAUSE = float(os.getenv("LLM_RETRY_PAUSE", "1.5"))
+LLM_RETRIES = CONFIG.llm_retries
+LLM_RETRY_PAUSE = CONFIG.llm_retry_pause
 TRANSIENT_STATUSES = (429, 502, 503, 504)
 
 
@@ -447,17 +446,17 @@ def _header_token(name, limit):
 
 PRESENCE_COOKIE = "rpg_visitor"
 OWNER_COOKIE = "rpg_party_owner"
-PRESENCE_LIMIT = max(1, int(os.getenv("PRESENCE_LIMIT", "10")))
-PRESENCE_TIMEOUT = 90
+PRESENCE_LIMIT = CONFIG.presence_limit
+PRESENCE_TIMEOUT = CONFIG.presence_timeout
 # ── Закрытый контур доступа ─────────────────────────────────────────────────────
 # Коды приглашения: ACCESS_CODES="код1,код2". Пусто — контур открыт (как раньше).
 # Код приносится ссылкой /?code=..., сервер отвечает подписанной cookie и убирает
 # код из адреса. Cookie — хеш кода: смена списка кодов отзывает все прежние.
-ACCESS_CODES = frozenset(code.strip() for code in os.getenv("ACCESS_CODES", "").split(",") if code.strip())
+ACCESS_CODES = CONFIG.access_codes
 ACCESS_COOKIE = "rpg_access"
 ACCESS_OPEN_PATHS = ("/robots.txt", "/api/health")
-MAX_PARTIES_PER_OWNER = max(1, int(os.getenv("MAX_PARTIES_PER_OWNER", "6")))
-MAX_SAVES_PER_OWNER = max(1, int(os.getenv("MAX_SAVES_PER_OWNER", "20")))
+MAX_PARTIES_PER_OWNER = CONFIG.max_parties_per_owner
+MAX_SAVES_PER_OWNER = CONFIG.max_saves_per_owner
 
 
 def _access_token(code):
@@ -472,7 +471,7 @@ def _access_granted():
                                for code in ACCESS_CODES)
 
 
-CONVERSATION_WINDOW = 180
+CONVERSATION_WINDOW = CONFIG.conversation_window
 _GAME_ENDPOINTS = {
     "api_chat", "api_state", "api_roll", "api_saves_list", "api_save",
     "api_save_rename", "api_save_delete", "api_load",
@@ -487,13 +486,18 @@ class _Visitor:
     active_chats: int = 0
 
 
-_visitors = {}
+# Alpha 7.8.0: словарь посетителей — в SQLite (таблица visitor), общий для воркеров.
+# Интерфейс тот же, что у dict: тесты по-прежнему пишут m._visitors["id"] = m._Visitor(...).
+_visitors = PresenceMap(
+    SHARED_STATE_PATH,
+    lambda last_seen, last_chat, active_chats: _Visitor(last_seen, last_chat, active_chats),
+)
 _presence_lock = threading.Lock()
 
 
 def _check_presence(visitor_id, *, admit=False, start_chat=False):
     now = monotonic()
-    with _presence_lock:
+    with _presence_lock, _visitors.transaction():
         expired = [key for key, visitor in _visitors.items()
                    if not visitor.active_chats and now - visitor.last_seen >= PRESENCE_TIMEOUT]
         for key in expired:
@@ -501,12 +505,14 @@ def _check_presence(visitor_id, *, admit=False, start_chat=False):
 
         visitor = _visitors.get(visitor_id)
         if visitor is None and admit and len(_visitors) < PRESENCE_LIMIT:
-            visitor = _visitors[visitor_id] = _Visitor(now)
+            visitor = _Visitor(now)
+            _visitors[visitor_id] = visitor
         if visitor is not None:
             visitor.last_seen = now
             if start_chat:
                 visitor.active_chats += 1
                 visitor.last_chat = now
+            _visitors[visitor_id] = visitor
         return {
             "admitted": visitor is not None,
             "online": len(_visitors),
@@ -518,11 +524,12 @@ def _check_presence(visitor_id, *, admit=False, start_chat=False):
 
 
 def _finish_chat_presence(visitor_id):
-    with _presence_lock:
+    with _presence_lock, _visitors.transaction():
         visitor = _visitors.get(visitor_id)
         if visitor is not None and visitor.active_chats:
             visitor.active_chats -= 1
             visitor.last_seen = visitor.last_chat = monotonic()
+            _visitors[visitor_id] = visitor
 
 
 def _admit_visitor():
@@ -559,7 +566,6 @@ def _presence_response(body, visitor_id, status=200):
     return response
 
 
-@app.before_request
 def _require_access():
     """Закрытый контур: без кода приглашения не отдаём ни игру, ни её API."""
     if _access_granted():
@@ -581,28 +587,68 @@ def _require_access():
     return Response(render_template("access.html"), 403, {"Content-Type": "text/html; charset=utf-8"})
 
 
-@app.after_request
+def _log_turn_id():
+    """Alpha 7.8.0: каждая строка лога этого запроса несёт turn=<id> из X-Turn-Id."""
+    g.turn_id = request.headers.get(TURN_ID_HEADER, "") or uuid4().hex
+
+
 def _no_index(response):
     """Служебная игра не для поисковиков — даже если контур открыт."""
     response.headers.setdefault("X-Robots-Tag", "noindex, nofollow, noarchive")
     return response
 
 
-@app.after_request
-def _gzip_json(response):
-    """Сжимать JSON-ответы (в том числе /api/state): состояние на проводе в разы тяжелее.
+# Alpha 7.8.0: статика — gzip и долгий кеш версионированных URL.
+# app.js (160 КБ) и index.html ездят по проводу сжатыми, а ?v=app_revision
+# позволяет браузеру не переспрашивать файл до следующего релиза.
+COMPRESSIBLE_MIMETYPES = frozenset({
+    "application/json", "text/javascript", "application/javascript",
+    "text/css", "text/html",
+})
+STATIC_CACHE_VERSIONED = "public, max-age=31536000, immutable"
+STATIC_CACHE_PLAIN = "no-cache"
 
-    Только application/json: потоковые ответы (text/event-stream) не трогаем, мелкие
-    запросы (ошибки, health) не сжимаем — заголовок весит больше выигрыша.
+
+def _static_cache(response):
+    """Cache-Control для /static/*: версионированный URL — навсегда, без ?v — no-cache.
+
+    /static/app.js?v=world-alpha7.8.0 браузер держит год и не ходит за ним
+    повторно. Файл без версии (старый клиент, закладка) получает no-cache:
+    он будет перепроверен, но не закеширован намертво.
     """
-    if (response.mimetype != "application/json" or response.is_streamed
-            or response.direct_passthrough
-            or response.headers.get("Content-Encoding")):
+    if not request.path.startswith("/static/") or response.status_code != 200:
+        return response
+    if request.args.get("v"):
+        response.headers["Cache-Control"] = STATIC_CACHE_VERSIONED
+    else:
+        response.headers.setdefault("Cache-Control", STATIC_CACHE_PLAIN)
+    return response
+
+
+def _gzip_json(response):
+    """Сжимать ответы (JSON — /api/state, статику — JS/CSS/HTML): на проводе в разы легче.
+
+    Потоковые ответы (text/event-stream) не трогаем, мелкие запросы (ошибки, health)
+    не сжимаем — заголовок весит больше выигрыша. Статика приходит из send_file в
+    direct_passthrough: её сначала читаем в буфер (app.js — 160 КБ), потом отдаём
+    сжатой.
+    """
+    # Alpha 7.8.0: кроме JSON сжимаем и статику — JS, CSS, HTML. text/plain
+    # (потоки мастера, отладочные ответы) остаётся как есть: он и так чанками.
+    if response.mimetype not in COMPRESSIBLE_MIMETYPES:
+        return response
+    if response.headers.get("Content-Encoding"):
         return response
     if "gzip" not in request.headers.get("Accept-Encoding", "").lower():
         return response
     if response.status_code < 200 or response.status_code in (204, 304):
         return response
+    # Статика (send_file) приходит потоковой, но из файла на диске — её можно
+    # прочитать целиком. Настоящий поток (text/event-stream) отсеян mimetype'ом.
+    if response.is_streamed and not response.direct_passthrough:
+        return response
+    if response.direct_passthrough:
+        response.direct_passthrough = False
     data = response.get_data()
     if len(data) < 1024:
         return response
@@ -612,7 +658,6 @@ def _gzip_json(response):
     return response
 
 
-@app.before_request
 def _require_game_presence():
     # Alpha 7.5.0: у вьюх в web/ endpoint зовётся «chat.api_chat» — сверяем хвост.
     if (request.endpoint or "").rsplit(".", 1)[-1] not in _GAME_ENDPOINTS:
@@ -636,30 +681,31 @@ SUMMARY_PROMPT = """
 KEEP_RECENT = 6
 SUMMARY_BATCH_MESSAGES = 4
 SUMMARY_MAX_BATCH_MESSAGES = 32
-RECENT_HISTORY_CHARS = max(800, int(os.getenv("RECENT_HISTORY_CHARS", "2400")))
+RECENT_HISTORY_CHARS = CONFIG.recent_history_chars
 # Окно истории сдвигается только на границе пачки: иначе первый элемент хвоста меняется
 # каждый ход и общий префикс запроса с прошлым ходом обрывается — история не попадает в кеш.
 HISTORY_BATCH = 4
 # Верхняя граница окна истории. Пока окно не переросло её, начало окна стоит на месте
 # и префикс запроса (постоянный блок + правила + история) целиком совпадает с прошлым
 # ходом — провайдер отдаёт его из кеша. Отступ только на переполнении.
-HISTORY_HIGH_CHARS = max(RECENT_HISTORY_CHARS, int(os.getenv("HISTORY_HIGH_CHARS", str(RECENT_HISTORY_CHARS * 8))))
+HISTORY_HIGH_CHARS = CONFIG.history_high_chars
 # Alpha 7.4.25: верхняя граница вдвое выше (4 → 8 × RECENT_HISTORY_CHARS, 9600 → 19200 симв.).
 # Журнал 7.4.24 (gpt-6-luna, 7 ходов): сброс окна раз в ~5 ходов стоит 0.228–0.252 $ против
 # 0.121–0.152 $ на тёплом ходу; лишние закэшированные токены стоят 1.43 $/М, поэтому средняя
 # цена хода не меняется, а дорогих холодных ходов становится вдвое меньше (раз в ~9–10 ходов).
 # Пик входа растёт с ~28 до ~46 тыс. токенов. Откат без правок кода: HISTORY_HIGH_CHARS=9600.
-SUMMARY_INPUT_CHARS = max(600, int(os.getenv("SUMMARY_INPUT_CHARS", "1800")))
-SUMMARY_MAX_TOKENS = max(128, int(os.getenv("SUMMARY_MAX_TOKENS", "400")))
-SUMMARY_MAX_SESSIONS = int(os.getenv("SUMMARY_MAX_SESSIONS", "128"))
+SUMMARY_INPUT_CHARS = CONFIG.summary_input_chars
+SUMMARY_MAX_TOKENS = CONFIG.summary_max_tokens
+SUMMARY_MAX_SESSIONS = CONFIG.summary_max_sessions
 # Как ведётся память прошлого: local — движок сводит сам (engine/memory.py, ноль вызовов
 # модели), llm — отдельный вызов модели (как до 6.1), off — выжимку не вести.
-SUMMARY_MODE = (os.getenv("SUMMARY_MODE") or "local").strip().lower()
-SUMMARY_MAX_CHARS = max(400, int(os.getenv("SUMMARY_MAX_CHARS", "1600")))
+SUMMARY_MODE = CONFIG.summary_mode
+SUMMARY_MAX_CHARS = CONFIG.summary_max_chars
 
 # Резюме прошлого живёт на сервере, по session_id. Клиент его не хранит
 # и не присылает — иначе оно пересчитывалось бы каждый ход.
-_SUMMARY_STATE = {}
+# Alpha 7.8.0: свёрнутая память сводки — в SQLite, общая для воркеров.
+_SUMMARY_STATE = SummaryStore(SHARED_STATE_PATH)
 _SUMMARY_LOCK = threading.Lock()
 _SUMMARY_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rpg-summary")
 _SUMMARY_JOB = threading.BoundedSemaphore(1)
@@ -668,7 +714,7 @@ _SUMMARY_JOB = threading.BoundedSemaphore(1)
 # в лог одну строку о том, где он разошёлся с предыдущим ходом. Кеш провайдера — это общий
 # префикс соседних запросов; /admin/tokens показывает только его длину, а зонд — какое именно
 # сообщение его рвёт (сдвиг окна истории, смена режима правил, правка уже сохранённой реплики).
-PREFIX_PROBE = (os.getenv("PREFIX_PROBE") or "1").strip().lower() not in ("0", "false", "off")
+PREFIX_PROBE = CONFIG.prefix_probe
 _PREFIX_LAST = {}
 _PREFIX_LOCK = threading.Lock()
 _PREFIX_KEYS = 64
@@ -712,7 +758,7 @@ def _prefix_probe(messages, key, *, folded, start, mode=None, setup=False):
     if previous is None:
         line = (f"[prefix] {key[:8]} первый_запрос {tail} сообщений={len(signature)} "
                 f"симв={total_chars} ~ток={_rough_tokens(total_chars)}")
-        print(line, flush=True)
+        log.info("%s", line)
         return line
     same = 0
     while same < min(len(previous), len(signature)) and previous[same] == signature[same]:
@@ -734,7 +780,7 @@ def _prefix_probe(messages, key, *, folded, start, mode=None, setup=False):
     line = (f"[prefix] {key[:8]} {tail} совпало_сообщений={same}/{len(signature)} "
             f"префикс_симв={prefix_chars}/{total_chars} "
             f"~ток={_rough_tokens(prefix_chars)}/{_rough_tokens(total_chars)} первое_отличие: {diff}")
-    print(line, flush=True)
+    log.info("%s", line)
     return line
 
 
@@ -925,9 +971,8 @@ def _summary_get(sid):
 
 def _summary_put(sid, text, folded):
     with _SUMMARY_LOCK:
-        if sid not in _SUMMARY_STATE and len(_SUMMARY_STATE) >= SUMMARY_MAX_SESSIONS:
-            _SUMMARY_STATE.pop(next(iter(_SUMMARY_STATE)))
         _SUMMARY_STATE[sid] = {"text": text, "folded": folded}
+        _SUMMARY_STATE.evict(SUMMARY_MAX_SESSIONS)
 
 
 def _dialogue_messages(messages):
@@ -1029,7 +1074,7 @@ def _state_note_messages(state_notes, memory=None):
 # и новый лист с действием (~2.6 тыс.). Тёплый ход 0.121–0.152 $, холодный на сбросе
 # окна (28.2 → 14.3 тыс., раз в ~5 ходов) 0.228–0.252 $. Доли тёплого хода:
 # ответ 45%, свежий вход 36%, кеш 19%. Дальше резать: ответ мастера и вес листа.
-STICKY_NOTES = (os.getenv("STICKY_NOTES") or "").strip().lower() not in ("0", "false", "off", "no")
+STICKY_NOTES = CONFIG.sticky_notes
 _LAST_NOTES = {}
 _LAST_NOTES_LOCK = threading.Lock()
 _LAST_NOTES_KEYS = 256
@@ -1502,17 +1547,31 @@ def _snapshot_response(snapshot):
     return response
 
 
-@app.errorhandler(PartyMissing)
 def _party_missing(exc):
     return jsonify({"error": str(exc), "code": "party_missing"}), 404
 
 
-@app.errorhandler(PartyConflict)
 def _party_conflict(exc):
     return jsonify({"error": str(exc), "code": "party_conflict"}), 409
 
 
-@app.errorhandler(sqlite3.Error)
+def _internal_error(exc):
+    """Alpha 7.8.0: необработанное исключение в /api/* — JSON, а не HTML-страница Flask.
+
+    Раньше фронт получал HTML и показывал «Unexpected token <»: нормальной ошибки
+    игрок не видел. Теперь /api/* всегда отвечает JSON с тем же полем error, что и
+    остальные ошибки API.
+    """
+    log.exception("необработанное исключение: %s %s", request.method, request.path)
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Внутренняя ошибка сервера. Попробуйте ещё раз."}), 500
+    return Response(
+        "<!DOCTYPE html><html lang=\"ru\"><meta charset=\"utf-8\"><title>Ошибка</title>"
+        "<p>Внутренняя ошибка сервера. Попробуйте ещё раз.</p></html>",
+        500, {"Content-Type": "text/html; charset=utf-8"},
+    )
+
+
 def _party_storage_failure(exc):
     app.logger.error("Ошибка записи партии: %s", type(exc).__name__)
     return jsonify({"error": "Сохранение временно недоступно. Попробуйте ещё раз."}), 503
@@ -1594,9 +1653,52 @@ from web import admin as web_admin, chat as web_chat, pages as web_pages
 from web import parties as web_parties, saves as web_saves
 from web._host import bind as _bind_host
 
-for _web in (web_pages, web_admin, web_parties, web_chat, web_saves):
-    app.register_blueprint(_web.bp)
-_bind_host(app, globals())
+
+def create_app(config=None):
+    """Alpha 7.8.0: фабрика приложения.
+
+    Всё, что раньше вешалось на модульный `app` декораторами (@app.before_request,
+    @app.errorhandler, register_blueprint), теперь собирается здесь. Модульное имя
+    `app` остаётся — его ждут gunicorn (`app:app`) и сотни тестов, которые берут
+    `m.app.test_client()`; фабрика просто присваивает его заново.
+
+    Зависимости вьюх — в `app.extensions["rpg"]`: там модуль app.py (в тестах с
+    загрузкой под другим именем — его пространство имён), см. web/_host.py.
+    """
+    global app
+    settings = config or CONFIG
+    flask_app = Flask(__name__)
+    # Кириллица в JSON не должна раздуваться до \uXXXX: одна буква — 6 байт вместо 2.
+    # jsonify по умолчанию экранирует всё не-ASCII; форма JSON при этом та же.
+    if hasattr(flask_app, "json"):
+        flask_app.json.ensure_ascii = False
+    flask_app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
+    flask_app.config["RPG"] = settings
+    flask_app.before_request(_require_access)
+    flask_app.before_request(_log_turn_id)
+    flask_app.before_request(_require_game_presence)
+    flask_app.after_request(_no_index)
+    flask_app.after_request(_static_cache)
+    flask_app.after_request(_gzip_json)
+    flask_app.register_error_handler(PartyMissing, _party_missing)
+    flask_app.register_error_handler(PartyConflict, _party_conflict)
+    flask_app.register_error_handler(500, _internal_error)
+    flask_app.register_error_handler(sqlite3.Error, _party_storage_failure)
+    flask_app.add_url_rule("/admin/tokens", view_func=TOKEN_USAGE.dashboard)
+    # Turns have to be able to leave the server, or the eval corpus stays a theory forever.
+    flask_app.add_url_rule("/admin/journal", view_func=journal_view(JOURNAL))
+    for module in (web_pages, web_admin, web_parties, web_chat, web_saves):
+        flask_app.register_blueprint(module.bp)
+    # В обычном запуске (gunicorn app:app, python app.py) — сам модуль app.py:
+    # rpg().PARTIES это обычный атрибут модуля, без прокси. В тестах, которые грузят
+    # app.py под своим именем и не кладут его в sys.modules, — globals() и Namespace.
+    import sys as _sys
+    _bind_host(flask_app, _sys.modules.get(__name__) or globals())
+    app = flask_app
+    return flask_app
+
+
+app = create_app(CONFIG)
 
 # Тесты зовут маршруты как функции модуля: self.m.api_chat(), self.m.api_state(),
 # self.m.api_diag(). Остальные имена живут только в blueprints.

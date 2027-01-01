@@ -40,7 +40,11 @@ class ScriptVersionTest(unittest.TestCase):
     def test_template_asks_the_script_with_the_revision(self):
         text = HTML.read_text(encoding="utf-8")
         self.assertIn('<script src="/static/app.js?v={{ app_revision }}"></script>', text)
-        self.assertEqual(text.count("<script"), 1)
+        # Alpha 7.8.0: app.js разбит на три скрипта без сборщика — tts и перенос
+        # партии вынесены, все три версионированы одним APP_REVISION.
+        self.assertIn('<script src="/static/app-tts.js?v={{ app_revision }}"></script>', text)
+        self.assertIn('<script src="/static/app-transfer.js?v={{ app_revision }}"></script>', text)
+        self.assertEqual(text.count("<script"), 3)
 
     def test_revision_is_rendered_into_the_page(self):
         m = _app()

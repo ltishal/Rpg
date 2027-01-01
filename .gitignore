@@ -18,3 +18,4 @@ venv/
 coverage.xml
 htmlcov/
 .ruff_cache/
+node_modules
