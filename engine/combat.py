@@ -10,6 +10,7 @@ from engine.equipment import equipped, item_spec, require_ammo, consume_ammo, sh
 from engine.core import combat_ready, default_threat, entity_names, hostile, key, records, text, is_present, life_state
 from engine.world import encounter_position
 from engine.creature import bounded_int, migrate_legacy_peaceful, profile, safe_ability
+from engine.morph import word_stem
 from engine.rules import THREAT_PROFILE, VICTORY_XP as VICTORY_XP
 # 7.4.3: award_victory переехала в engine/victory.py (лист графа: её зовут и effects,
 # которые не могут импортировать combat). Реэкспорт оставлен для прежних импортов.
@@ -247,6 +248,132 @@ def narrated_attacker(entities, proposal, reply, *, hero_name=None, location=Non
                 matches.append(npc)
                 break
     return matches[0] if len(matches) == 1 else None
+
+
+# Глаголы, которыми рассказ отдаёт ход врагу: он бьёт, отвечает ударом, хватает.
+# Основа — те же слова, что и в HARM_WORDS урона герою: рассказ уже назвал удар.
+ENEMY_STRIKE = re.compile(
+    r"\b(?:" + "|".join((
+        r"бь(?:ет|ют|ешь|ем)", r"удар(?:яет|ил[аи]?|ят|ит)",
+        r"атак(?:ует|овал[аи]?|уют)", r"напад(?:ает|ал[аи]?|ают)",
+        r"набрасыва(?:ется|ются)", r"кида(?:ется|ются|лся|лась|лись)",
+        r"царапа(?:ет|ют|л|ла)", r"куса(?:ет|ют|л|ла)", r"укусил[аи]?",
+        r"вцепил(?:ся|ась|ись)", r"впива(?:ется|ются)", r"вонза(?:ет|ют)",
+        r"схватил[аи]?", r"хвата(?:ет|ют)", r"рвется|рвутся",
+        r"толка(?:ет|ют)", r"сбива(?:ет|ют)", r"душит", r"режет", r"жжет",
+        r"швыря(?:ет|ют)", r"замахива(?:ется|ются)", r"отвеча(?:ет|ют)",
+    )) + r")\b", re.I)
+# Местоимение-подлежащее: «Она тут же бьёт», «Оно отвечает».
+PRONOUN_SUBJECT = re.compile(r"\b(?:он|она|оно|они|тот|та|те|этот|эта|эти)\b", re.I)
+# Герой в рассказе — всегда во втором лице; «герой» и имя — для сводок и ретраев.
+HERO_SUBJECT = re.compile(r"\b(?:ты|вы|герой|героиня)\b", re.I)
+
+
+def _normalize_reply(value):
+    """Реплика целиком, как key(), но без обрезки до 160 знаков: key() — поле имени."""
+    return " ".join(value.casefold().replace("ё", "е").split())
+
+
+def _stem_words(value):
+    """Основы знаменательных слов имени: «тварь» и «твари» — одна основа «твар»."""
+    words = {word_stem(word) for word in re.findall(r"[a-zа-я]+", key(value)) if len(word) >= 4}
+    return {stem for stem in words if len(stem) >= 4}
+
+
+def _stem_pattern(stems):
+    if not stems:
+        return None
+    return re.compile(r"\b(?:" + "|".join(re.escape(stem) for stem in sorted(stems, key=len, reverse=True)) + r")\w*")
+
+
+def _entity_stems(entity):
+    stems = set()
+    for name in entity_names(entity):
+        stems |= _stem_words(name)
+    return stems
+
+
+def _pronoun_owner(sentence, previous, enemies, labels, others):
+    """Кому принадлежит «она/оно»: врагу, названному рядом, или единственному врагу сцены."""
+    here = [entity["id"] for entity in enemies
+            if labels[entity["id"]] and labels[entity["id"]].search(sentence)]
+    if here:
+        return here[0] if len(here) == 1 else None
+    before = [entity["id"] for entity in enemies
+              if labels[entity["id"]] and labels[entity["id"]].search(previous)]
+    if before:
+        return before[0] if len(before) == 1 else None
+    # «Оно отвечает» после «Лезвие попадает в её бок, и существо отшатывается»: имя врага
+    # не названо, но в сцене он один и в предыдущей фразе никто другой не действовал.
+    if len(enemies) == 1 and not any(pattern.search(previous) for pattern in others):
+        return enemies[0]["id"]
+    return None
+
+
+def narrated_enemy_actors(state, reply, *, hero_name=None):
+    """Враги, чей ход рассказ мастера в этом ходу уже отыграл: «тварь бьёт», «она отвечает ударом».
+
+    В свободном режиме броска нет, и единственной уликой хода врага был урон герою. Удар в щит,
+    удар впустую, лечение в том же ходу — и движок считал врага «ещё не походившим»: писал это
+    игроку и добивал «пропущенным ходом врага» поверх уже описанного удара. Рассказ — свидетель,
+    а не приказ: движок по-прежнему сам считает бросок и урон, но ход врага, названный в реплике,
+    второй раз не разыгрывает.
+
+    Возвращает множество id. Сомнение — не улика: если в предложении первым подлежащим назван
+    герой, если подлежащее-местоимение не к кому отнести, если враг только «шатается» или
+    «дёргается» без удара — враг не засчитан и остаётся в очереди.
+    """
+    if not isinstance(reply, str) or not reply.strip():
+        return set()
+    enemies = [entity for entity in fight_enemies(state)
+               if isinstance(entity, dict) and isinstance(entity.get("id"), str)]
+    if not enemies:
+        return set()
+    scene = state.get("scene") if isinstance(state.get("scene"), dict) else {}
+    location = key(scene.get("location"))
+    enemy_ids = {entity["id"] for entity in enemies}
+    others = [pattern for pattern in (
+        _stem_pattern(_entity_stems(entity)) for entity in records(state)
+        if entity.get("id") not in enemy_ids and entity.get("kind") in ("npc", "creature")
+        and is_present(entity) and (not location or key(entity.get("location")) in ("", location)))
+        if pattern]
+    labels = {entity["id"]: _stem_pattern(_entity_stems(entity)) for entity in enemies}
+    hero_name_pattern = _stem_pattern(_stem_words(hero_name))
+    acted = set()
+    previous = ""
+    for raw in re.split(r"(?<=[.!?…])\s+|\n+", _normalize_reply(reply)):
+        sentence = raw.strip()
+        if not sentence:
+            continue
+        first = None  # (позиция, вид, id): кто в предложении назван подлежащим первым
+        for match in HERO_SUBJECT.finditer(sentence):
+            first = (match.start(), "hero", None)
+            break
+        if hero_name_pattern:
+            match = hero_name_pattern.search(sentence)
+            if match and (first is None or match.start() < first[0]):
+                first = (match.start(), "hero", None)
+        for entity in enemies:
+            pattern = labels[entity["id"]]
+            match = pattern.search(sentence) if pattern else None
+            if match and (first is None or match.start() < first[0]):
+                first = (match.start(), "enemy", entity["id"])
+        match = PRONOUN_SUBJECT.search(sentence)
+        if match and (first is None or match.start() < first[0]):
+            first = (match.start(), "pronoun", None)
+        if first is not None:
+            ident = first[2] if first[1] == "enemy" else (
+                _pronoun_owner(sentence, previous, enemies, labels, others) if first[1] == "pronoun" else None)
+            strike = ENEMY_STRIKE.search(sentence)
+            if ident and strike:
+                # «Тварь дёргается, а ты бьёшь её ножом»: глагол после героя — удар героя, не врага.
+                hero_places = [found.start() for found in (
+                    HERO_SUBJECT.search(sentence),
+                    hero_name_pattern.search(sentence) if hero_name_pattern else None) if found]
+                if not any(place < strike.start() for place in hero_places):
+                    acted.add(ident)
+        previous = sentence
+    return acted
 
 
 MAX_ENEMIES = 8

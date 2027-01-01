@@ -73,7 +73,7 @@ log = _log_get("app")
 # полгода носил метку 5.9.2, и в логе запуска, в smoke.py и в /api-ответе ревизия была
 # неверной - при этом ничего не падало, потому что метку никто не сверяет. Номер версии
 # меняется вместе с кодом, дата - нет, поэтому дата убрана.
-APP_REVISION = "world-alpha7.8.0"
+APP_REVISION = "world-alpha7.8.1"
 CONFIG = Config.from_env()
 QWEN_SUMMARY_LIMIT = 480
 QWEN_STATE_LIMIT = 1100

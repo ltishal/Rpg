@@ -26,7 +26,8 @@ from engine.combat import (
     COMBAT_PROMPT, SHOT_EVENT, announced_advantage, attack_defense, attack_target,
     bind_ranged_weapon, bounded_int,
     combat_context, enemy_turn_line, enemy_turn_update, fight_enemies,
-    hero_cover, hero_defense, initiative_battle, narrated_attacker, narrated_ranged_check, narrated_weapon,
+    hero_cover, hero_defense, initiative_battle, narrated_attacker, narrated_enemy_actors,
+    narrated_ranged_check, narrated_weapon,
     narrative_combat, pass_mentioned, profile, resolve_missed_enemy_turns,
     safe_ability, situation_modifier,
 )
@@ -1185,12 +1186,12 @@ def _apply_designs(merged, latest, action, blueprint_proposals, world_patches, e
     return design_log
 
 
-def _note_enemy_turn(merged, current, result, proposed, action):
+def _note_enemy_turn(merged, current, result, proposed, action, latest="", hero_damaged=False):
     """Ход врага (7.4.6): кто из врагов ещё не действовал после действия героя.
 
     Герой сделал ход — в очередь встают все живые враги боя; враг, который действовал
-    (карточка с actor_id, разрешённый бросок врага, урон герою без карточки в свободном
-    режиме), из очереди выходит. Очередь лежит в enemy_pending (поле серверное), мастер
+    (карточка с actor_id, разрешённый бросок врага, удар по герою в свободном режиме
+    или ход врага, отыгранный рассказом мастера), из очереди выходит. Очередь лежит в enemy_pending (поле серверное), мастер
     видит её в контексте как pending_enemies, игрок — строкой в подтверждённом результате.
     """
     if not fight_enemies(merged):
@@ -1204,8 +1205,13 @@ def _note_enemy_turn(merged, current, result, proposed, action):
     resolved_actor = ((result or {}).get("check") or {}).get("actor_id") if isinstance(result, dict) else None
     proposed_actor = proposed.get("actor_id") if isinstance(proposed, dict) else None
     acted = {ident for ident in (resolved_actor, proposed_actor) if ident in roster}
-    if merged.get("hp", 0) < current.get("hp", 0) and not acted:
+    # Рассказ мастера уже отыграл ход врага — не считаем его «ещё не походившим»
+    # и не добиваем «пропущенным ходом врага» поверх описанного удара.
+    acted |= narrated_enemy_actors(merged, latest, hero_name=current.get("name")) & roster
+    if not acted and (hero_damaged or merged.get("hp", 0) < current.get("hp", 0)):
         # Урон герою без карточки (свободный режим): кто именно ударил, движок не видит.
+        # Лечение в тот же ход больше не прячет удар: hero_damaged — удар в этом ходу,
+        # а не разница HP на конец хода.
         acted = set(roster)
     before_hp = {entity["id"]: entity.get("hp") for entity in fight_enemies(current)}
     after_hp = {entity.get("id"): entity.get("hp") for entity in (merged.get("world_entities") or [])
@@ -1260,8 +1266,12 @@ def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, p
         if "hero" not in blocked and not event_hp:
             effect_proposals = complete_hero_damage(current, action, latest, effect_proposals)
         hp_base = merged["hp"] if rest == "long_rest" else current["hp"]
+        hp_before_effects = merged["hp"]
         merged = resolve_effects(merged, effect_proposals, latest, minute, blocked,
                                  hero_before=(hp_base, merged["hp"]))
+        # Удар по герою засчитывается, даже если в этом же ходу его подлечили: сравниваем
+        # HP до и после эффектов, а не итог хода с началом.
+        hero_damaged = merged["hp"] < hp_before_effects
         if ((minute == previous_minute or previous_minute is None) and not plan
                 and not (resolved_previous and previous_check.get('clock_spent'))):
             logs=merged.get('effect_log',[])[:]
@@ -1312,7 +1322,8 @@ def _resolve_turn_effects(merged, current, result, npc_outcome, ranged_target, p
                         merged["effect_log"] = [*(merged.get("effect_log") or []),
                                                 started["initiative_line"]]
         merged["combat"] = combat_context(merged)
-        _note_enemy_turn(merged, current, result, proposed, action)
+        _note_enemy_turn(merged, current, result, proposed, action, latest=latest,
+                         hero_damaged=hero_damaged)
         if check and check.get("kind") != "save" and hero_incapacitated(merged):
             merged["pending_check"] = check = None
         if check and not check.get("ammo") and check.get("id") != (previous_check or {}).get("id") and isinstance(proposed, dict):
